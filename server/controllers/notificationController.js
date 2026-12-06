@@ -8,7 +8,7 @@ const TeacherSubjectAssignment = require('../models/TeacherSubjectAssignment');
 const User = require('../models/User');
 const Department = require('../models/Department');
 const { AppError, asyncHandler } = require('../middleware/errorHandler');
-const { verifySmtpConnection } = require('../config/mailer');
+const { verifyEmailConfiguration } = require('../config/mailer');
 const { sendEmail, retryFailedEmailLog } = require('../services/emailService');
 const { renderEmailTemplate, DEFAULT_TEMPLATE_DEFINITIONS } = require('../services/emailTemplateService');
 const { notifyUser } = require('../services/notificationService');
@@ -679,14 +679,15 @@ const previewEmail = asyncHandler(async (req, res) => {
 });
 
 const testEmailSystem = asyncHandler(async (req, res) => {
-  const smtpStatus = await verifySmtpConnection();
+  const providerStatus = await verifyEmailConfiguration();
   const targetEmail = (req.body?.testEmail || req.user.email || '').trim();
 
-  if (!smtpStatus.configured || !smtpStatus.verified) {
+  if (!providerStatus.configured || !providerStatus.verified) {
     return res.status(400).json({
       success: false,
-      smtp: smtpStatus,
-      message: smtpStatus.message,
+      provider: providerStatus,
+      smtp: providerStatus,
+      message: providerStatus.message,
     });
   }
 
@@ -696,8 +697,8 @@ const testEmailSystem = asyncHandler(async (req, res) => {
     recipientId: req.user._id,
     recipientName: req.user.name,
     template: 'welcomeEmail',
-    title: 'SMTP & Email Notification System Test',
-    message: 'This is a verification email triggered from the Portal to confirm live Gmail/SMTP connectivity and delivery.',
+    title: 'Email Provider & Notification System Test',
+    message: 'This is a verification email triggered from the Portal to confirm live email provider connectivity and delivery acceptance.',
     ctaUrl: `/${req.user.role}`,
     relatedEntityType: 'System',
   });
@@ -705,17 +706,24 @@ const testEmailSystem = asyncHandler(async (req, res) => {
   if (log.status !== 'sent') {
     return res.status(400).json({
       success: false,
-      smtp: smtpStatus,
+      provider: providerStatus,
+      smtp: providerStatus,
       emailLog: log,
-      message: `SMTP test failed: ${log.errorMessage || 'Email was not accepted by SMTP server.'}`,
+      message: `Email provider test failed: ${log.errorMessage || 'Email request was not accepted by email provider.'}`,
     });
   }
 
+  const endpointDesc =
+    providerStatus.provider === 'sendgrid'
+      ? 'SendGrid HTTPS API'
+      : `${providerStatus.host}:${providerStatus.port}`;
+
   res.json({
     success: true,
-    smtp: smtpStatus,
+    provider: providerStatus,
+    smtp: providerStatus,
     emailLog: log,
-    message: `Test email accepted by SMTP (${smtpStatus.host}:${smtpStatus.port}) for ${targetEmail}. Response: ${log.smtpResponse || '250 OK'}`,
+    message: `Test email accepted by provider (${endpointDesc}) for ${targetEmail}. Response: ${log.smtpResponse || '202 Accepted'}`,
   });
 });
 

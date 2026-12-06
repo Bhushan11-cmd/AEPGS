@@ -8,6 +8,14 @@ const Subject = require('../models/Subject');
 const TeacherQualification = require('../models/TeacherQualification');
 const TeacherSubjectAssignment = require('../models/TeacherSubjectAssignment');
 const SystemSetting = require('../models/SystemSetting');
+const { setTestSendGridSender } = require('../config/mailer');
+
+setTestSendGridSender(async () => ({
+  accepted: true,
+  provider: 'sendgrid',
+  messageId: `mock-teacher-${Date.now()}`,
+  providerResponse: '202 Accepted (Mock Test)',
+}));
 
 const TEST_MONGO_URI = 'mongodb://127.0.0.1:27017/automated_exam_paper_gen_teacher_test';
 

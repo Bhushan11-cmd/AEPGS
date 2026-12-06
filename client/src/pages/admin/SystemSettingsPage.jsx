@@ -211,7 +211,7 @@ export default function SystemSettingsPage() {
               onChange={(e) => setSettings({ ...settings, emailNotificationsEnabled: e.target.checked })}
               className="w-4 h-4 rounded text-blue-900"
             />
-            <span className="text-sm text-slate-700">Enable Automatic Email Notifications (SMTP)</span>
+            <span className="text-sm text-slate-700">Enable Automatic Email Notifications</span>
           </label>
         </div>
 

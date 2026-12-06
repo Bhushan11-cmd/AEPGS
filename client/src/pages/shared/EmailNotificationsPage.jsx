@@ -193,10 +193,10 @@ export default function EmailNotificationsPage() {
     setTesting(true);
     try {
       const { data } = await api.post(`${basePath}/email/test`, { testEmail });
-      setMsg(`${data.message} (Mode: ${data.smtp?.mode || 'smtp'})`);
+      setMsg(`${data.message} (Provider: ${data.provider?.provider || data.smtp?.provider || data.smtp?.mode || 'email'})`);
       loadLogs();
     } catch (error) {
-      setErr(error.response?.data?.message || 'SMTP test failed.');
+      setErr(error.response?.data?.message || 'Email provider test failed.');
       loadLogs();
     } finally {
       setTesting(false);
@@ -208,7 +208,11 @@ export default function EmailNotificationsPage() {
     setMsg('');
     try {
       const { data } = await api.post(`${basePath}/email-logs/${id}/retry`);
-      setMsg(`Retry completed with status: ${data.emailLog?.status}`);
+      if (data.emailLog?.status === 'failed') {
+        setErr(data.emailLog?.errorMessage || 'Retry failed.');
+      } else {
+        setMsg(`Retry completed with status: ${data.emailLog?.status}`);
+      }
       loadLogs();
     } catch (error) {
       setErr(error.response?.data?.message || 'Retry failed.');
@@ -241,7 +245,7 @@ export default function EmailNotificationsPage() {
   };
 
   const handleExportCsv = () => {
-    const header = ['Recipient', 'Sender', 'Subject', 'Category', 'Status', 'Attempts', 'SMTP Response', 'Message ID', 'Error', 'Timestamp'];
+    const header = ['Recipient', 'Sender', 'Subject', 'Category', 'Status', 'Attempts', 'Provider Response', 'Message ID', 'Error', 'Timestamp'];
     const rows = logs.map((l) => [
       l.recipientEmail,
       l.senderId?.name || 'System',
@@ -512,7 +516,7 @@ export default function EmailNotificationsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Examportal Email & Notification Management"
-        subtitle="Monitor Gmail SMTP delivery, test connectivity, resend failed emails, and manage Examportal templates"
+        subtitle="Monitor email provider delivery, test connectivity, resend failed emails, and manage Examportal templates"
         actions={
           <button
             onClick={() => setSendOpen(true)}
@@ -528,7 +532,7 @@ export default function EmailNotificationsPage() {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard title="Total Emails" value={summary.total} icon={Mail} accent="navy" />
-        <StatCard title="Accepted by SMTP" value={summary.sent} icon={CheckCircle2} accent="emerald" />
+        <StatCard title="Accepted by Provider" value={summary.sent} icon={CheckCircle2} accent="emerald" />
         <StatCard title="Failed" value={summary.failed} icon={AlertTriangle} accent="rose" />
         <StatCard title="Queued / Retrying / Dev" value={summary.pendingOrDev} icon={Clock} accent="amber" />
       </div>
@@ -565,7 +569,7 @@ export default function EmailNotificationsPage() {
 
       {tab === 'logs' && (
         <>
-          {/* Test SMTP & Filters */}
+          {/* Test Email Config & Filters */}
           <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -577,7 +581,7 @@ export default function EmailNotificationsPage() {
                   <option value="">All Statuses</option>
                   <option value="queued">Queued</option>
                   <option value="sending">Sending</option>
-                  <option value="sent">Accepted by SMTP</option>
+                  <option value="sent">Accepted by Provider</option>
                   <option value="retrying">Retrying</option>
                   <option value="failed">Failed</option>
                   <option value="logged_dev">Dev Logged</option>
@@ -663,7 +667,7 @@ export default function EmailNotificationsPage() {
                     <th className="px-4 py-3">Category</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Attempts</th>
-                    <th className="px-4 py-3">SMTP Response / Error</th>
+                    <th className="px-4 py-3">Provider Response / Error</th>
                     <th className="px-4 py-3">Timestamp</th>
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
@@ -863,7 +867,7 @@ export default function EmailNotificationsPage() {
               <p><strong>Attempts:</strong> {selectedLog.attempts || 1}</p>
               <p className="col-span-2"><strong>Subject:</strong> {selectedLog.subject}</p>
               <p className="col-span-2"><strong>Message ID:</strong> {selectedLog.messageId || '-'}</p>
-              <p className="col-span-2"><strong>SMTP Response:</strong> {selectedLog.smtpResponse || '-'}</p>
+              <p className="col-span-2"><strong>Provider Response:</strong> {selectedLog.smtpResponse || '-'}</p>
               {selectedLog.errorMessage && (
                 <p className="col-span-2 text-rose-600"><strong>Error ({selectedLog.errorCode}):</strong> {selectedLog.errorMessage}</p>
               )}
@@ -1269,7 +1273,7 @@ export default function EmailNotificationsPage() {
                 checked={sendForm.sendEmail}
                 onChange={(e) => setSendForm({ ...sendForm, sendEmail: e.target.checked })}
               />
-              Send Email via Gmail SMTP
+              Send Email Notification
             </label>
             <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
               <input

@@ -1,13 +1,40 @@
 const nodemailer = require('nodemailer');
+const { EMAIL_REGEX } = require('../utils/validators');
+const { parseEmailAddress, sanitizeSecrets } = require('../services/sendgridProvider');
 
 let cachedTransporter = null;
 let overrideTransporter = null;
+let overrideSendGridSender = null;
+
+const getSendGridConfig = () => {
+  const apiKey = (process.env.SENDGRID_API_KEY || '').trim();
+  const rawFrom = (process.env.EMAIL_FROM || '').trim();
+  const defaultName = (process.env.EMAIL_FROM_NAME || process.env.SMTP_FROM_NAME || 'Examportal').trim();
+  const parsedFrom = parseEmailAddress(rawFrom, defaultName);
+
+  const rawReplyTo = (process.env.EMAIL_REPLY_TO || '').trim();
+  const parsedReplyTo = parseEmailAddress(rawReplyTo);
+
+  return {
+    apiKey,
+    rawFrom,
+    fromEmail: parsedFrom.email,
+    fromName: parsedFrom.name,
+    rawReplyTo,
+    replyTo: parsedReplyTo.email,
+    replyToValid: !rawReplyTo || EMAIL_REGEX.test(parsedReplyTo.email),
+  };
+};
+
+const isSendGridConfigured = () => {
+  const cfg = getSendGridConfig();
+  return Boolean(cfg.apiKey && cfg.fromEmail && EMAIL_REGEX.test(cfg.fromEmail));
+};
 
 const getSmtpConfig = () => {
   const user = (process.env.SMTP_USER || process.env.EMAIL_USER || '').trim();
   const rawPass = process.env.SMTP_PASS || process.env.EMAIL_PASS || '';
   const host = (process.env.SMTP_HOST || (user && rawPass ? 'smtp.gmail.com' : '')).trim();
-  // Gmail App Passwords are often copied with spaces ("abcd efgh ijkl mnop"); strip whitespace for Gmail
   const pass = host.toLowerCase() === 'smtp.gmail.com' ? rawPass.replace(/\s+/g, '') : rawPass.trim();
   const port = Number(process.env.SMTP_PORT || (host.toLowerCase() === 'smtp.gmail.com' ? 465 : 587));
   const secure =
@@ -23,35 +50,91 @@ const getSmtpConfig = () => {
     pass,
     fromName: process.env.SMTP_FROM_NAME || 'Examportal',
     fromEmail: process.env.SMTP_FROM_EMAIL || user || 'noreply@examportal.edu',
-    baseUrl: process.env.APP_BASE_URL || process.env.CLIENT_URL || 'http://localhost:5173',
   };
 };
 
 const isSmtpConfigured = () => {
   const cfg = getSmtpConfig();
-  return Boolean(cfg.host && cfg.user && cfg.pass);
+  return Boolean(cfg.host && cfg.port && cfg.user && cfg.pass);
 };
 
 /**
- * Resolve effective email delivery mode:
- * - 'smtp': real SMTP configured (or test transporter injected)
- * - 'smtp_required': production mode without SMTP credentials (must fail, never mock)
- * - 'dev': development mode without SMTP credentials (logs locally as logged_dev)
+ * Determine active email provider:
+ * - 'sendgrid': SendGrid Mail Send HTTPS API (port 443)
+ * - 'smtp': Optional local development SMTP transport
+ * - 'dev': Local dev/test log-only fallback when no provider credentials are present
  */
-const getEmailMode = () => {
+const getEmailProvider = () => {
+  if (overrideSendGridSender) return 'sendgrid';
   if (overrideTransporter) return 'smtp';
-  const explicit = (process.env.EMAIL_MODE || '').toLowerCase().trim();
-  if (explicit === 'dev' && process.env.NODE_ENV !== 'production') return 'dev';
+
+  const explicit = (process.env.EMAIL_PROVIDER || '').trim().toLowerCase();
+  if (explicit) return explicit;
+
+  const legacyMode = (process.env.EMAIL_MODE || '').trim().toLowerCase();
+  if (legacyMode === 'smtp') return 'smtp';
+
+  if (process.env.NODE_ENV === 'production') {
+    return 'sendgrid';
+  }
+
+  if (isSendGridConfigured()) return 'sendgrid';
   if (isSmtpConfigured()) return 'smtp';
-  if (process.env.NODE_ENV === 'production' || explicit === 'smtp') return 'smtp_required';
   return 'dev';
 };
 
+/**
+ * Determine active email delivery mode:
+ * - 'sendgrid': SendGrid configured (or test SendGrid sender injected)
+ * - 'sendgrid_required': SendGrid selected or production mode, missing SENDGRID_API_KEY / EMAIL_FROM
+ * - 'smtp': Local dev SMTP configured (or test transporter injected)
+ * - 'smtp_required': Explicit EMAIL_PROVIDER=smtp locally without SMTP credentials
+ * - 'smtp_disabled_production': SMTP is blocked in production; must use SendGrid HTTPS API
+ * - 'invalid_provider': Unsupported EMAIL_PROVIDER value
+ * - 'dev': Local development mode without provider credentials (logs locally as logged_dev)
+ */
+const getEmailMode = () => {
+  if (overrideSendGridSender) return 'sendgrid';
+  if (overrideTransporter) return 'smtp';
+
+  const provider = getEmailProvider();
+
+  if (provider === 'sendgrid') {
+    return isSendGridConfigured() ? 'sendgrid' : 'sendgrid_required';
+  }
+
+  if (provider === 'smtp') {
+    if (process.env.NODE_ENV === 'production') {
+      return 'smtp_disabled_production';
+    }
+    return isSmtpConfigured() ? 'smtp' : 'smtp_required';
+  }
+
+  if (provider === 'dev') {
+    if (process.env.NODE_ENV === 'production') {
+      return 'sendgrid_required';
+    }
+    return 'dev';
+  }
+
+  return 'invalid_provider';
+};
+
 const getFromAddress = () => {
-  if (process.env.SMTP_FROM) return process.env.SMTP_FROM;
-  if (process.env.EMAIL_FROM) return process.env.EMAIL_FROM;
+  if (process.env.EMAIL_FROM && process.env.EMAIL_FROM.trim()) {
+    const sg = getSendGridConfig();
+    return sg.fromName && sg.rawFrom.includes('<') ? sg.rawFrom : sg.fromName ? `${sg.fromName} <${sg.fromEmail}>` : sg.fromEmail;
+  }
+  if (process.env.SMTP_FROM && process.env.SMTP_FROM.trim()) {
+    return process.env.SMTP_FROM.trim();
+  }
   const cfg = getSmtpConfig();
-  return `"${cfg.fromName}" <${cfg.fromEmail}>`;
+  return `${cfg.fromName} <${cfg.fromEmail}>`;
+};
+
+const getReplyToAddress = () => {
+  const sg = getSendGridConfig();
+  return sg.replyTo && EMAIL_REGEX.test(sg.replyTo) ? sg.rawReplyTo : '';
 };
 
 const getTransporter = () => {
@@ -64,36 +147,119 @@ const getTransporter = () => {
     host: cfg.host,
     port: cfg.port,
     secure: cfg.secure,
-    auth: { user: cfg.user, pass: cfg.pass },
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
+    connectionTimeout: Number(process.env.SMTP_CONNECTION_TIMEOUT_MS || 15000),
+    greetingTimeout: Number(process.env.SMTP_GREETING_TIMEOUT_MS || 15000),
+    socketTimeout: Number(process.env.SMTP_SOCKET_TIMEOUT_MS || 20000),
+    auth: {
+      user: cfg.user,
+      pass: cfg.pass,
+    },
   });
+
   return cachedTransporter;
 };
 
-/**
- * Allow injecting a mocked or Ethereal transporter in automated tests without modifying production code paths.
- */
 const setTestTransporter = (customTransporter) => {
   overrideTransporter = customTransporter;
-  if (!customTransporter) cachedTransporter = null;
 };
 
-const verifySmtpConnection = async () => {
-  const mode = getEmailMode();
-  const cfg = getSmtpConfig();
-  const transporter = getTransporter();
+const setTestSendGridSender = (customSender) => {
+  overrideSendGridSender = customSender;
+};
 
+const getTestSendGridSender = () => overrideSendGridSender;
+
+const verifyEmailConfiguration = async () => {
+  const mode = getEmailMode();
+  const provider = getEmailProvider();
+  const sgCfg = getSendGridConfig();
+  const smtpCfg = getSmtpConfig();
+
+  if (mode === 'sendgrid') {
+    if (!sgCfg.replyToValid) {
+      return {
+        configured: false,
+        verified: false,
+        provider: 'sendgrid',
+        mode,
+        errorCode: 'EMAIL_REPLY_TO_INVALID',
+        message: 'EMAIL_REPLY_TO is not a valid email address.',
+      };
+    }
+
+    return {
+      configured: true,
+      verified: true,
+      provider: 'sendgrid',
+      mode: 'sendgrid',
+      endpoint: 'https://api.sendgrid.com/v3/mail/send',
+      port: 443,
+      fromEmail: sgCfg.fromEmail || 'mocked-test-sender',
+      replyTo: sgCfg.replyTo || null,
+      message: `SendGrid HTTPS API configured on port 443 (from: ${sgCfg.fromEmail || 'test sender'}).`,
+    };
+  }
+
+  if (mode === 'sendgrid_required') {
+    const missing = [];
+    if (!sgCfg.apiKey) missing.push('SENDGRID_API_KEY');
+    if (!sgCfg.fromEmail) missing.push('EMAIL_FROM');
+    else if (!EMAIL_REGEX.test(sgCfg.fromEmail)) missing.push('valid EMAIL_FROM address');
+
+    return {
+      configured: false,
+      verified: false,
+      provider: 'sendgrid',
+      mode,
+      errorCode: 'EMAIL_CONFIG_MISSING',
+      message: `SendGrid email delivery is not properly configured. Missing or invalid: ${missing.join(', ')}. Ensure EMAIL_FROM is a verified sender in SendGrid.`,
+    };
+  }
+
+  if (mode === 'smtp_disabled_production') {
+    return {
+      configured: false,
+      verified: false,
+      provider: 'smtp',
+      mode,
+      errorCode: 'SMTP_DISABLED_IN_PRODUCTION',
+      message:
+        'SMTP is disabled in production because cloud hosts such as Render Free block outbound SMTP ports. Set EMAIL_PROVIDER=sendgrid, SENDGRID_API_KEY, and EMAIL_FROM.',
+    };
+  }
+
+  if (mode === 'invalid_provider') {
+    return {
+      configured: false,
+      verified: false,
+      provider,
+      mode,
+      errorCode: 'INVALID_EMAIL_PROVIDER',
+      message: `Unsupported EMAIL_PROVIDER "${provider}". Supported values: sendgrid, smtp.`,
+    };
+  }
+
+  if (mode !== 'smtp') {
+    return {
+      configured: false,
+      verified: false,
+      provider,
+      mode,
+      errorCode: 'EMAIL_NOT_CONFIGURED',
+      message:
+        'Email provider is not configured. Set EMAIL_PROVIDER=sendgrid, SENDGRID_API_KEY, and EMAIL_FROM (recommended), or configure SMTP_* for local development.',
+    };
+  }
+
+  const transporter = getTransporter();
   if (!transporter) {
     return {
       configured: false,
       verified: false,
+      provider: 'smtp',
       mode,
-      host: cfg.host || null,
-      port: cfg.port || null,
-      errorCode: 'SMTP_NOT_CONFIGURED',
-      message:
-        'SMTP is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS (Gmail App Password), and SMTP_FROM in server/.env.',
+      errorCode: 'SMTP_TRANSPORTER_UNAVAILABLE',
+      message: 'SMTP transporter could not be initialized.',
     };
   }
 
@@ -102,31 +268,44 @@ const verifySmtpConnection = async () => {
     return {
       configured: true,
       verified: true,
+      provider: 'smtp',
       mode: 'smtp',
-      host: cfg.host,
-      port: cfg.port,
-      user: cfg.user ? cfg.user.replace(/(^.).*(@.*$)/, '$1***$2') : null,
-      message: `SMTP connection verified (${cfg.host}:${cfg.port}).`,
+      host: smtpCfg.host,
+      port: smtpCfg.port,
+      secure: smtpCfg.secure,
+      user: smtpCfg.user,
+      message: `SMTP connection verified (${smtpCfg.host}:${smtpCfg.port}).`,
     };
   } catch (err) {
     return {
       configured: true,
       verified: false,
+      provider: 'smtp',
       mode: 'smtp',
-      host: cfg.host,
-      port: cfg.port,
+      host: smtpCfg.host,
+      port: smtpCfg.port,
       errorCode: String(err?.code || 'SMTP_VERIFY_FAILED'),
-      message: `SMTP verification failed: ${String(err?.message || 'Unknown SMTP error').slice(0, 220)}`,
+      message: `SMTP verification failed: ${sanitizeSecrets(err?.message || 'Unknown SMTP error').slice(0, 220)}`,
     };
   }
 };
 
+// Backward-compatible alias for existing callers and tests
+const verifySmtpConnection = verifyEmailConfiguration;
+
 module.exports = {
+  getSendGridConfig,
+  isSendGridConfigured,
   getSmtpConfig,
   isSmtpConfigured,
+  getEmailProvider,
   getEmailMode,
   getFromAddress,
+  getReplyToAddress,
   getTransporter,
   setTestTransporter,
+  setTestSendGridSender,
+  getTestSendGridSender,
+  verifyEmailConfiguration,
   verifySmtpConnection,
 };

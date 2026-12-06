@@ -7,6 +7,14 @@ const mongoose = require('mongoose');
 const app = require('../app');
 const User = require('../models/User');
 const SystemSetting = require('../models/SystemSetting');
+const { setTestSendGridSender } = require('../config/mailer');
+
+setTestSendGridSender(async () => ({
+  accepted: true,
+  provider: 'sendgrid',
+  messageId: `mock-e2e-${Date.now()}`,
+  providerResponse: '202 Accepted (Mock Test)',
+}));
 
 const TEST_MONGO_URI = 'mongodb://127.0.0.1:27017/automated_exam_paper_gen_test';
 

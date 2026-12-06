@@ -9,6 +9,14 @@ const Subject = require('../models/Subject');
 const Syllabus = require('../models/Syllabus');
 const PaperPattern = require('../models/PaperPattern');
 const PaperBatch = require('../models/PaperBatch');
+const { setTestSendGridSender } = require('../config/mailer');
+
+setTestSendGridSender(async () => ({
+  accepted: true,
+  provider: 'sendgrid',
+  messageId: `mock-pat-${Date.now()}`,
+  providerResponse: '202 Accepted (Mock Test)',
+}));
 
 const TEST_MONGO_URI = 'mongodb://127.0.0.1:27017/automated_exam_paper_gen_pattern_test';
 

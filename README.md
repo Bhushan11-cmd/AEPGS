@@ -1,4 +1,10 @@
 # Automated Exam Paper Generation System
+## 🌐 Live Demo
+
+**Automated Exam Paper Generation System**
+
+[Click here to visit AEPGS](https://aepgs.vercel.app/login)
+
 
 **BCS (Bachelor of Computer Science) Final-Year Academic Project**
 
@@ -12,7 +18,7 @@ A secure, multi-department, role-based MERN Stack platform where academic depart
 - **Backend:** Node.js, Express.js, MongoDB, Mongoose
 - **Authentication & Security:** JWT (`jsonwebtoken`), `bcryptjs`, Role-Based Access Control (`admin`, `department`, `teacher`), `helmet`, `express-rate-limit`, `express-validator`
 - **File Processing & PDF:** `multer`, `exceljs`, `csv-parse`, `mammoth` (DOCX), `pdfkit` (A4 PDFs)
-- **Notifications & Auditing:** `nodemailer`, in-app `Notification`, `EmailLog`, `AuditLog`
+- **Notifications & Auditing:** SendGrid Mail Send API over HTTPS (`v3/mail/send`), optional local `nodemailer` SMTP dev fallback, in-app `Notification`, `EmailLog`, `AuditLog`
 
 ---
 
@@ -27,7 +33,7 @@ flowchart LR
   Controllers --> Parser["Excel / CSV / DOCX Parser"]
   Controllers --> Gen["Paper Generator & Validator"]
   Controllers --> PDF["PDFKit A4 Generator"]
-  Controllers --> Mail["Nodemailer & Notification Service"]
+  Controllers --> Mail["Email Provider (SendGrid HTTPS / Dev SMTP) & Notification Service"]
   Controllers --> DB[("MongoDB (24 Collections)")]
   PDF --> Storage["server/uploads/papers/"]
 ```
@@ -90,7 +96,7 @@ flowchart TD
 ```bash
 cd server
 npm install
-# Configure .env from .env.example (MONGO_URI, JWT_SECRET, SMTP_* optional)
+# Configure .env from .env.example (MONGO_URI, JWT_SECRET, EMAIL_PROVIDER/SendGrid or optional local SMTP_*)
 npm run seed
 npm run dev
 ```
@@ -121,7 +127,26 @@ npm run dev
 ```
 Open `http://localhost:5173` in your browser.
 
-### 4. Run Automated Tests
+### 4. Email Delivery & Render Production Configuration
+
+Cloud platforms such as **Render Free** block outbound SMTP ports (`465` / `587`), which causes `Connection timeout` errors with Gmail SMTP. In production, **AEPGS** delivers transactional emails through the **SendGrid Mail Send API (`POST https://api.sendgrid.com/v3/mail/send`) over HTTPS (port 443)**.
+
+#### Required Render Environment Variables
+Configure the following environment variables in your Render Web Service dashboard (keep actual secrets out of Git):
+
+```env
+EMAIL_PROVIDER=sendgrid
+SENDGRID_API_KEY=YOUR_SENDGRID_API_KEY
+EMAIL_FROM=YOUR_VERIFIED_SENDER_ADDRESS
+EMAIL_REPLY_TO=YOUR_REPLY_ADDRESS
+```
+
+- **`EMAIL_FROM`** must be verified inside **SendGrid → Settings → Sender Authentication** (either a verified Single Sender email or an authenticated domain); unverified sender addresses will be rejected by SendGrid with HTTP `400`.
+- **`EMAIL_REPLY_TO`** is optional; when set, replies from recipients are routed to that address.
+- **Optional Local Development SMTP**: For local development without SendGrid, set `EMAIL_PROVIDER=smtp` alongside `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM` in `server/.env`. Production mode (`NODE_ENV=production`) does not fall back to blocked SMTP ports.
+- **Note on Demo Addresses**: Seeded demo accounts use the placeholder `@examgen.edu` domain (`NXDOMAIN`). When testing live delivery (such as **Test Email Config** or targeted announcements), send to a real email inbox to avoid hard bounces. Automated test suites mock email delivery so no real emails are dispatched during testing.
+
+### 5. Run Automated Tests
 ```bash
 cd server
 npm test
@@ -129,6 +154,7 @@ node tests/testSecurity.js
 node tests/testPatternCRUD.js
 node tests/testSubjectPatterns.js
 node tests/testEmailNotifications.js
+node tests/testSendGridEmail.js
 ```
 
 ---

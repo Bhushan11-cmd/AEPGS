@@ -12,6 +12,14 @@ const Question = require('../models/Question');
 const Notification = require('../models/Notification');
 const PaperBatch = require('../models/PaperBatch');
 const { normalizeText } = require('../services/similarityService');
+const { setTestSendGridSender } = require('../config/mailer');
+
+setTestSendGridSender(async () => ({
+  accepted: true,
+  provider: 'sendgrid',
+  messageId: `mock-subjpat-${Date.now()}`,
+  providerResponse: '202 Accepted (Mock Test)',
+}));
 
 const TEST_MONGO_URI = 'mongodb://127.0.0.1:27017/automated_exam_paper_gen_subj_pat_test';
 

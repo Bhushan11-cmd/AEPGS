@@ -1,19 +1,135 @@
 const EmailLog = require('../models/EmailLog');
 const EmailQueueJob = require('../models/EmailQueueJob');
-const { getTransporter, getFromAddress, getEmailMode } = require('../config/mailer');
+const {
+  getSendGridConfig,
+  getTransporter,
+  getFromAddress,
+  getReplyToAddress,
+  getEmailMode,
+  getEmailProvider,
+  getTestSendGridSender,
+} = require('../config/mailer');
+const { sendViaSendGrid, sanitizeSecrets } = require('./sendgridProvider');
 const { renderEmailTemplate } = require('./emailTemplateService');
 const { EMAIL_REGEX } = require('../utils/validators');
 
 const sanitizeErrorMessage = (err) => {
   if (!err) return 'Email delivery failed.';
-  const msg = String(err.message || 'Email delivery failed.');
-  return msg.replace(/password|pass|secret|token/gi, '***').slice(0, 250);
+  const cleaned = sanitizeSecrets(err.message || 'Email delivery failed.');
+  return cleaned.slice(0, 250) || 'Email delivery failed.';
 };
 
 const isPermanentAuthError = (err) => {
+  if (err?.isPermanent === true) return true;
   const code = String(err?.code || '');
   const msg = String(err?.message || '');
-  return code === 'EAUTH' || /535|invalid login|username and password not accepted/i.test(msg);
+  return (
+    code === 'EAUTH' ||
+    code === 'SENDGRID_AUTH_ERROR' ||
+    code === 'SENDGRID_UNVERIFIED_SENDER' ||
+    code === 'SENDGRID_BAD_REQUEST' ||
+    code === 'SENDGRID_INVALID_RECIPIENT' ||
+    /535|invalid login|username and password not accepted/i.test(msg)
+  );
+};
+
+const buildConfigErrorForMode = (mode) => {
+  if (mode === 'sendgrid_required') {
+    const sg = getSendGridConfig();
+    const missing = [];
+    if (!sg.apiKey) missing.push('SENDGRID_API_KEY');
+    if (!sg.fromEmail || !EMAIL_REGEX.test(sg.fromEmail)) missing.push('EMAIL_FROM');
+    return {
+      errorCode: 'SENDGRID_NOT_CONFIGURED',
+      message: `SendGrid is not configured. Set ${missing.join(' and ')} in backend environment variables.`,
+    };
+  }
+
+  if (mode === 'smtp_disabled_production') {
+    return {
+      errorCode: 'SMTP_DISABLED_IN_PRODUCTION',
+      message:
+        'SMTP delivery is disabled in production on Render Free. Configure EMAIL_PROVIDER=sendgrid with SENDGRID_API_KEY and a verified EMAIL_FROM.',
+    };
+  }
+
+  if (mode === 'invalid_provider') {
+    return {
+      errorCode: 'INVALID_EMAIL_PROVIDER',
+      message: `Unsupported EMAIL_PROVIDER "${getEmailProvider()}". Supported providers: sendgrid, smtp.`,
+    };
+  }
+
+  return {
+    errorCode: 'SMTP_NOT_CONFIGURED',
+    message: 'SMTP is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS for local development, or switch to EMAIL_PROVIDER=sendgrid.',
+  };
+};
+
+const deliverWithActiveProvider = async ({
+  mode,
+  recipientEmail,
+  recipientName = '',
+  subject,
+  text,
+  html,
+  attachments = [],
+}) => {
+  if (mode === 'sendgrid') {
+    const customSender = getTestSendGridSender();
+    if (customSender) {
+      return customSender({
+        to: recipientEmail,
+        toName: recipientName,
+        from: getFromAddress(),
+        replyTo: getReplyToAddress(),
+        subject,
+        text,
+        html,
+        attachments,
+      });
+    }
+
+    const sg = getSendGridConfig();
+    return sendViaSendGrid({
+      apiKey: sg.apiKey,
+      fromEmail: sg.fromEmail,
+      fromName: sg.fromName,
+      replyTo: sg.replyTo,
+      to: recipientEmail,
+      toName: recipientName,
+      subject,
+      text,
+      html,
+      attachments,
+    });
+  }
+
+  const transporter = getTransporter();
+  if (!transporter) {
+    const err = new Error('Email transport is not initialized.');
+    err.code = 'EMAIL_TRANSPORT_UNAVAILABLE';
+    err.isPermanent = true;
+    throw err;
+  }
+
+  const replyTo = getReplyToAddress();
+  const info = await transporter.sendMail({
+    from: getFromAddress(),
+    ...(replyTo ? { replyTo } : {}),
+    to: recipientEmail,
+    subject,
+    text,
+    html,
+    attachments,
+  });
+
+  return {
+    accepted: true,
+    provider: 'smtp',
+    messageId: info?.messageId || '',
+    providerResponse: String(info?.response || '250 Accepted').slice(0, 250),
+  };
 };
 
 /**
@@ -98,7 +214,6 @@ const sendEmail = async ({
   const hasAttachment = Array.isArray(attachments) && attachments.length > 0;
   const attachmentPath = hasAttachment ? attachments[0].path || '' : '';
   const mode = getEmailMode();
-  const transporter = getTransporter();
   const totalAttempts = Math.min(3, Math.max(1, Number(maxAttempts) || 3));
 
   const queueJob = await EmailQueueJob.create({
@@ -114,8 +229,9 @@ const sendEmail = async ({
     maxAttempts: totalAttempts,
   });
 
-  // Explicit development fallback only when in dev mode without SMTP credentials
-  if (!transporter && mode === 'dev') {
+  // Explicit development fallback only when in local dev mode without email credentials
+  if (mode === 'dev') {
+    const devResponse = 'Development mock mode (Email provider not configured)';
     const log = await EmailLog.create({
       notificationId,
       senderId,
@@ -139,11 +255,11 @@ const sendEmail = async ({
         {
           attempt: 1,
           status: 'logged_dev',
-          smtpResponse: 'Development mock mode (SMTP not configured)',
+          smtpResponse: devResponse,
           timestamp: new Date(),
         },
       ],
-      smtpResponse: 'Development mock mode (SMTP not configured)',
+      smtpResponse: devResponse,
       messageId: `dev-${Date.now()}-${Math.round(Math.random() * 1e4)}`,
     });
     queueJob.emailLogId = log._id;
@@ -153,9 +269,9 @@ const sendEmail = async ({
     return log;
   }
 
-  // Production (or explicit EMAIL_MODE=smtp) without SMTP configured must fail clearly
-  if (!transporter) {
-    const errMsg = 'SMTP is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS in server/.env.';
+  // Missing configuration, invalid provider, or blocked SMTP in production must fail clearly
+  if (mode !== 'sendgrid' && mode !== 'smtp') {
+    const cfgErr = buildConfigErrorForMode(mode);
     const log = await EmailLog.create({
       notificationId,
       senderId,
@@ -179,24 +295,24 @@ const sendEmail = async ({
         {
           attempt: 1,
           status: 'failed',
-          errorCode: 'SMTP_NOT_CONFIGURED',
-          errorMessage: errMsg,
+          errorCode: cfgErr.errorCode,
+          errorMessage: cfgErr.message,
           timestamp: new Date(),
         },
       ],
-      errorCode: 'SMTP_NOT_CONFIGURED',
-      errorMessage: errMsg,
+      errorCode: cfgErr.errorCode,
+      errorMessage: cfgErr.message,
     });
     queueJob.emailLogId = log._id;
     queueJob.status = 'failed';
     queueJob.permanentFailure = true;
     queueJob.attempts = 1;
-    queueJob.lastError = errMsg;
+    queueJob.lastError = cfgErr.message;
     await queueJob.save();
     return log;
   }
 
-  // Create queued log entry before attempting SMTP delivery
+  // Create queued log entry before attempting provider delivery
   const log = await EmailLog.create({
     notificationId,
     senderId,
@@ -222,6 +338,8 @@ const sendEmail = async ({
   queueJob.status = 'processing';
   await queueJob.save();
 
+  const defaultErrorCode = mode === 'sendgrid' ? 'SENDGRID_ERROR' : 'SMTP_ERROR';
+  const retryBaseMs = Number(process.env.EMAIL_RETRY_BASE_MS || 50);
   let lastError = null;
 
   for (let attempt = 1; attempt <= totalAttempts; attempt++) {
@@ -230,19 +348,20 @@ const sendEmail = async ({
     await log.save();
 
     try {
-      const info = await transporter.sendMail({
-        from: getFromAddress(),
-        to: email,
+      const result = await deliverWithActiveProvider({
+        mode,
+        recipientEmail: email,
+        recipientName,
         subject: rendered.subject,
         text: rendered.text,
         html: rendered.html,
         attachments,
       });
 
-      const smtpResponse = String(info?.response || '250 Accepted').slice(0, 250);
+      const providerResponse = String(result?.providerResponse || result?.response || '202 Accepted').slice(0, 250);
       log.status = 'sent';
-      log.smtpResponse = smtpResponse;
-      log.messageId = info?.messageId || '';
+      log.smtpResponse = providerResponse;
+      log.messageId = result?.messageId || '';
       log.errorCode = '';
       log.errorMessage = '';
       log.nextRetryAt = null;
@@ -250,7 +369,7 @@ const sendEmail = async ({
       log.attemptHistory.push({
         attempt,
         status: 'sent',
-        smtpResponse,
+        smtpResponse: providerResponse,
         timestamp: new Date(),
       });
       await log.save();
@@ -262,7 +381,7 @@ const sendEmail = async ({
       return log;
     } catch (err) {
       lastError = err;
-      const errCode = String(err?.code || 'SMTP_ERROR');
+      const errCode = String(err?.code || defaultErrorCode);
       const errMsg = sanitizeErrorMessage(err);
       log.attemptHistory.push({
         attempt,
@@ -278,7 +397,7 @@ const sendEmail = async ({
       }
 
       if (attempt < totalAttempts) {
-        const backoffMs = 50 * Math.pow(2, attempt - 1);
+        const backoffMs = retryBaseMs * Math.pow(2, attempt - 1);
         log.status = 'retrying';
         log.nextRetryAt = new Date(Date.now() + backoffMs);
         await log.save();
@@ -289,7 +408,7 @@ const sendEmail = async ({
 
   log.status = 'failed';
   log.nextRetryAt = null;
-  log.errorCode = String(lastError?.code || 'SMTP_ERROR');
+  log.errorCode = String(lastError?.code || defaultErrorCode);
   log.errorMessage = sanitizeErrorMessage(lastError);
   await log.save();
 
@@ -310,37 +429,38 @@ const retryFailedEmailLog = async (logId) => {
   if (log.status === 'sent') return log;
 
   const mode = getEmailMode();
-  const transporter = getTransporter();
-  if (!transporter && mode === 'dev') {
+  if (mode === 'dev') {
+    const devResponse = 'Development mock mode (Email provider not configured)';
     const nextAttempt = (log.attempts || 0) + 1;
     log.attempts = nextAttempt;
     log.status = 'logged_dev';
     log.errorCode = '';
     log.errorMessage = '';
-    log.smtpResponse = 'Development mock mode (SMTP not configured)';
+    log.smtpResponse = devResponse;
     log.messageId = `dev-retry-${Date.now()}`;
     log.sentAt = new Date();
     log.attemptHistory.push({
       attempt: nextAttempt,
       status: 'logged_dev',
-      smtpResponse: log.smtpResponse,
+      smtpResponse: devResponse,
       timestamp: new Date(),
     });
     await log.save();
     return log;
   }
 
-  if (!transporter) {
+  if (mode !== 'sendgrid' && mode !== 'smtp') {
+    const cfgErr = buildConfigErrorForMode(mode);
     const nextAttempt = (log.attempts || 0) + 1;
     log.attempts = nextAttempt;
     log.status = 'failed';
-    log.errorCode = 'SMTP_NOT_CONFIGURED';
-    log.errorMessage = 'SMTP is not configured in server/.env.';
+    log.errorCode = cfgErr.errorCode;
+    log.errorMessage = cfgErr.message;
     log.attemptHistory.push({
       attempt: nextAttempt,
       status: 'failed',
-      errorCode: 'SMTP_NOT_CONFIGURED',
-      errorMessage: log.errorMessage,
+      errorCode: cfgErr.errorCode,
+      errorMessage: cfgErr.message,
       timestamp: new Date(),
     });
     await log.save();
@@ -348,7 +468,8 @@ const retryFailedEmailLog = async (logId) => {
   }
 
   const rendered = await renderEmailTemplate(log.template || 'welcomeEmail', {
-    recipientName: 'User',
+    recipientName: log.recipientName || 'User',
+    teacherName: log.recipientName || 'User',
     title: log.subject,
     message: log.bodySummary || log.subject,
   });
@@ -358,31 +479,34 @@ const retryFailedEmailLog = async (logId) => {
   log.status = 'retrying';
   await log.save();
 
+  const defaultErrorCode = mode === 'sendgrid' ? 'SENDGRID_ERROR' : 'SMTP_ERROR';
+
   try {
-    const info = await transporter.sendMail({
-      from: getFromAddress(),
-      to: log.recipientEmail,
+    const result = await deliverWithActiveProvider({
+      mode,
+      recipientEmail: log.recipientEmail,
+      recipientName: log.recipientName || 'User',
       subject: rendered.subject,
       text: rendered.text,
       html: rendered.html,
     });
-    const smtpResponse = String(info?.response || '250 Accepted').slice(0, 250);
+    const providerResponse = String(result?.providerResponse || result?.response || '202 Accepted').slice(0, 250);
     log.status = 'sent';
-    log.smtpResponse = smtpResponse;
+    log.smtpResponse = providerResponse;
     log.errorCode = '';
     log.errorMessage = '';
-    log.messageId = info?.messageId || '';
+    log.messageId = result?.messageId || '';
     log.sentAt = new Date();
     log.attemptHistory.push({
       attempt: nextAttempt,
       status: 'sent',
-      smtpResponse,
+      smtpResponse: providerResponse,
       timestamp: new Date(),
     });
     await log.save();
   } catch (err) {
     log.status = 'failed';
-    log.errorCode = String(err?.code || 'SMTP_ERROR');
+    log.errorCode = String(err?.code || defaultErrorCode);
     log.errorMessage = sanitizeErrorMessage(err);
     log.attemptHistory.push({
       attempt: nextAttempt,
