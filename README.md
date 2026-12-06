@@ -28,7 +28,7 @@ flowchart LR
   Controllers --> Gen["Paper Generator & Validator"]
   Controllers --> PDF["PDFKit A4 Generator"]
   Controllers --> Mail["Nodemailer & Notification Service"]
-  Controllers --> DB[("MongoDB (16+ Collections)")]
+  Controllers --> DB[("MongoDB (24 Collections)")]
   PDF --> Storage["server/uploads/papers/"]
 ```
 
@@ -70,69 +70,65 @@ flowchart TD
 
 ## 4. Entity-Relationship (ER) Overview
 
-- **Department** `1 --- N` **User** (Department Coordinators & Teachers)
-- **Department** `1 --- N` **Subject**
-- **User (Teacher)** `M --- N` **Subject** via **TeacherSubjectAssignment**
-- **Subject** `1 --- N` **Syllabus** (Versioned Units → Topics → Learning Outcomes)
-- **Subject** `1 --- N` **PaperPattern** (Sections, Marks, Difficulty/Unit rules)
-- **Subject** `1 --- N` **Question** (with `uploadBatchId`, `approvalStatus`, `similarityStatus`)
-- **PaperBatch** `1 --- N` **PaperSet** (Set A, Set B, Set C)
+- **Admin (`User` role: `admin`)** `1 --- N` **Department** (Provisions, edits, enables/disables, and cascade-deletes departments)
+- **Ternary Relationship (`Assigned_to`)**: **Department** (`1`) `---` **Teacher** (`M`) `---` **Subject** (`N`) via **TeacherSubjectAssignment**
+- **Teacher** `1 --- N` **Question** (`Authors` questions across assigned subjects)
+- **Subject** `1 --- N` **Syllabus** (Versioned Units → Topics → Learning Outcomes, with in-place edit, version comparison, and guarded delete)
+- **Subject** `1 --- N` **PaperPattern** (Sections with Compulsory / Optional / Internal Choice rules & custom question types)
+- **Subject** `1 --- N` **Question** (with `uploadBatchId`, `approvalStatus`, and Jaccard `similarityStatus`)
+- **PaperPattern** `1 --- 3` **PaperSet** (Set A, Set B, Set C non-overlapping `Question` selections via `PaperBatch`)
 
 ---
 
 ## 5. Installation & Setup
 
 ### Prerequisites
-- Node.js v18+ (tested on v26.7.0)
+- Node.js v18+ (verified on v26.13.1)
 - MongoDB Community Server running on `mongodb://127.0.0.1:27017`
 
 ### 1. Backend Setup
 ```bash
-cd Automated-Exam-Paper-Generation/server
+cd server
 npm install
-# Configure .env (MONGO_URI, JWT_SECRET, SMTP_* optional)
-node utils/seedAdmin.js
+# Configure .env from .env.example (MONGO_URI, JWT_SECRET, SMTP_* optional)
+npm run seed
 npm run dev
 ```
 Default seeded Admin credentials (from `.env`):
 - **Email:** `admin@examgen.edu`
 - **Password:** `Admin@123456`
 
-### 2. Demo Dataset Seeding (Optional)
-To populate the database with the **Computer Science (CS)** demo department, 5 subjects, 4 approved teachers, 1 pending teacher, DBMS syllabus, question-bank template, 39 DBMS questions (initially `Pending`), and the 60-mark DBMS paper pattern:
+### 2. Demo Environment & Active Login Credentials
+To initialize a sample **Computer Science (CS)** department, subjects, and sample records during development, run `npm run seed:demo` inside `server/`.
 
-```bash
-cd Automated-Exam-Paper-Generation/server
-npm run seed:demo
-```
-The script is **idempotent** — running it multiple times will not create duplicate records.
-
-#### Demo Login Credentials
+#### Active Login Credentials
 
 | Role | Email | Password | Notes |
 |---|---|---|---|
-| **Admin** | `admin@examgen.edu` | `Admin@123456` | System-wide admin |
+| **Admin** | `admin@examgen.edu` | `Admin@123456` | System-wide administrator |
 | **Department (CS)** | `cs.dept@examgen.edu` | `Demo@123456` | Computer Science coordinator |
 | **Teacher 1** | `teacher1@examgen.edu` | `Demo@123456` | Assigned: `DBMS`, `Java` |
-| **Teacher 2** | `teacher2@examgen.edu` | `Demo@123456` | Assigned: `Python`, `Data Structures` |
 | **Teacher 3** | `teacher3@examgen.edu` | `Demo@123456` | Assigned: `DBMS`, `Computer Networks` |
-| **Teacher 4** | `teacher4@examgen.edu` | `Demo@123456` | Assigned: `Java`, `Python` |
 | **Pending Teacher** | `pending.teacher@examgen.edu` | `Demo@123456` | Blocked until CS Department approves |
 
-> **Note:** Seeded DBMS questions start in `Pending` status and cannot be used for paper generation until the **Department** (`cs.dept@examgen.edu`) reviews and approves them under **Question Bank Review**.
+> **Note:** `teacher2` and `teacher4` logins have been removed from active credentials and the question bank starts cleared (`0` questions). Teachers can upload `.xlsx`, `.csv`, or `.docx` question banks from **Upload Question Bank** for Department approval before generating Set A/B/C papers.
 
 ### 3. Frontend Setup
 ```bash
-cd Automated-Exam-Paper-Generation/client
+cd client
 npm install
 npm run dev
 ```
 Open `http://localhost:5173` in your browser.
 
-### 3. Run End-to-End Automated Tests
+### 4. Run Automated Tests
 ```bash
-cd Automated-Exam-Paper-Generation/server
+cd server
 npm test
+node tests/testSecurity.js
+node tests/testPatternCRUD.js
+node tests/testSubjectPatterns.js
+node tests/testEmailNotifications.js
 ```
 
 ---
@@ -141,16 +137,16 @@ npm test
 
 | Module | Endpoints |
 |---|---|
-| **Auth** | `POST /api/auth/login`, `POST /api/auth/register-teacher`, `GET /api/auth/me`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` |
-| **Admin** | `GET /api/admin/dashboard`, `GET/POST /api/admin/departments`, `PATCH /api/admin/departments/:id/toggle-status`, `POST /api/admin/departments/:id/reset-access`, `GET/PUT /api/admin/settings`, `GET /api/admin/audit-logs` |
-| **Department** | `GET /api/department/dashboard`, `GET/POST /api/department/teachers`, `GET /api/department/teacher-approvals`, `PATCH /api/department/teacher-approvals/:id`, `GET/POST /api/department/subjects`, `POST /api/department/assignments`, `DELETE /api/department/assignments/:id`, `GET /api/department/reports` |
-| **Academic** | `GET/POST /api/syllabi`, `GET/POST /api/templates`, `GET /api/templates/:id/download`, `POST /api/questions/upload-preview`, `POST /api/questions/upload-confirm/:uploadId`, `GET/POST /api/questions`, `PATCH /api/questions/:id/review`, `GET/POST /api/patterns`, `POST /api/papers/generate`, `POST /api/papers/:id/submit`, `PATCH /api/papers/:id/review`, `GET /api/papers/sets/:setId/pdf` |
+| **Auth** | `POST /api/auth/login`, `POST /api/auth/register-teacher`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` |
+| **Admin** | `GET /api/admin/dashboard`, `GET/POST /api/admin/departments`, `PUT/DELETE /api/admin/departments/:id`, `PATCH /api/admin/departments/:id/toggle-status`, `POST /api/admin/departments/:id/reset-access`, `GET/PUT /api/admin/settings`, `GET /api/admin/audit-logs`, `POST /api/admin/backup`, `POST /api/admin/restore` |
+| **Department** | `GET /api/department/dashboard`, `GET/POST/PUT /api/department/teachers`, `GET /api/department/teacher-approvals`, `PATCH /api/department/teacher-approvals/:id`, `GET/POST /api/department/subjects`, `POST /api/department/assignments`, `DELETE /api/department/assignments/:id`, `GET /api/department/reports` |
+| **Academic** | `GET/POST/PUT/DELETE /api/syllabi`, `POST /api/syllabi/bulk-delete`, `GET/POST /api/templates`, `GET /api/templates/:id/download`, `POST /api/questions/upload-preview`, `POST /api/questions/upload-confirm/:uploadId`, `GET/POST/PUT/DELETE /api/questions`, `POST /api/questions/bulk-delete`, `PATCH /api/questions/:id/review`, `POST /api/questions/bulk-review`, `GET/POST/PUT/DELETE /api/patterns`, `POST /api/papers/generate`, `POST /api/papers/:id/submit`, `PATCH /api/papers/:id/review`, `GET /api/papers/sets/:setId/pdf` |
 
 ---
 
 ## 7. User Manual (Acceptance Workflow)
 
-1. **Admin** logs in at `/login` (Admin tab) and creates one or more Departments (e.g., Computer Science) along with Department Coordinator credentials.
+1. **Admin** logs in at `/login` (Admin tab) and creates, edits, disables, or deletes Departments along with Department Coordinator credentials.
 2. **Department** logs in, creates **Subjects** (e.g., `CS301 - DBMS`), creates **Syllabus** versions, creates **Question Bank Templates**, and **Approves** or **Creates** individual Teacher accounts.
 3. **Department** assigns multiple subjects to teachers (and multiple teachers to the same subject).
 4. **Teachers** log in individually, download assigned Excel/CSV templates, fill questions, and upload via **Upload Question Bank** (supports `.xlsx`, `.csv`, `.docx`). The system previews invalid rows and flags duplicates/similar questions before importing as `Pending`.
