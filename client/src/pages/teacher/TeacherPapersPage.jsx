@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Eye, Send, Download, Trash2 } from 'lucide-react';
-import api from '../../services/api';
+import api, { buildApiUrl } from '../../services/api';
 import { PageHeader, StatusBadge, Modal, LoadingSpinner, AlertBanner } from '../../components/UI';
 
 export default function TeacherPapersPage() {
@@ -56,7 +56,7 @@ export default function TeacherPapersPage() {
 
   const downloadPdf = (setId) => {
     const token = sessionStorage.getItem('aepgs_token');
-    window.open(`/api/papers/sets/${setId}/pdf?token=${token}`, '_blank');
+    window.open(buildApiUrl(`/papers/sets/${setId}/pdf?token=${token}`), '_blank');
   };
 
   if (loading) return <LoadingSpinner />;

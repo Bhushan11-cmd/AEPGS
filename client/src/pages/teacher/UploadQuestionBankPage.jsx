@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Upload, FileWarning, CheckCircle2, AlertTriangle, Download } from 'lucide-react';
-import api from '../../services/api';
+import api, { buildApiUrl } from '../../services/api';
 import { PageHeader, StatusBadge, LoadingSpinner, AlertBanner } from '../../components/UI';
 
 export default function UploadQuestionBankPage() {
@@ -94,7 +94,7 @@ export default function UploadQuestionBankPage() {
 
   const downloadErrorReport = (uploadId) => {
     const token = sessionStorage.getItem('aepgs_token');
-    window.open(`/api/questions/uploads/${uploadId}/error-report?token=${token}`, '_blank');
+    window.open(buildApiUrl(`/questions/uploads/${uploadId}/error-report?token=${token}`), '_blank');
   };
 
   const filteredSyllabi = syllabi.filter((sy) => (sy.subjectId?._id || sy.subjectId) === subjectId);

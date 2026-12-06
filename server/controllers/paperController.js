@@ -232,6 +232,20 @@ const submitBatchForApproval = asyncHandler(async (req, res) => {
   res.json({ success: true, message: 'Paper batch submitted to Department for approval.', batch });
 });
 
+const renderAndSaveSetPDF = async ({ batch, paperSet, department, subject, pattern }) => {
+  const { filePath } = await generatePaperPDF({
+    batch,
+    paperSet,
+    department,
+    subject,
+    pattern,
+  });
+  paperSet.pdfPath = filePath;
+  paperSet.pdfGeneratedAt = new Date();
+  await paperSet.save();
+  return filePath;
+};
+
 const reviewPaperBatch = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const { status, revisionComments } = req.body;
@@ -262,16 +276,13 @@ const reviewPaperBatch = asyncHandler(async (req, res) => {
     ]);
     for (const s of sets) {
       s.version = batch.version;
-      const { filePath } = await generatePaperPDF({
+      await renderAndSaveSetPDF({
         batch,
         paperSet: s,
         department,
         subject: batch.subjectId,
         pattern,
       });
-      s.pdfPath = filePath;
-      s.pdfGeneratedAt = new Date();
-      await s.save();
     }
   }
 
@@ -332,7 +343,18 @@ const downloadSetPDF = asyncHandler(async (req, res) => {
   }
 
   if (!paperSet.pdfPath || !fs.existsSync(paperSet.pdfPath)) {
-    throw new AppError('PDF file not found on server.', 404);
+    const [department, subject, pattern] = await Promise.all([
+      Department.findById(batch.departmentId),
+      Subject.findById(batch.subjectId),
+      PaperPattern.findById(batch.patternId),
+    ]);
+    await renderAndSaveSetPDF({
+      batch,
+      paperSet,
+      department,
+      subject,
+      pattern,
+    });
   }
 
   await logAudit({

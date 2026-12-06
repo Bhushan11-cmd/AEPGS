@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Plus, Download, Users, Edit3, X } from 'lucide-react';
-import api from '../../services/api';
+import api, { buildApiUrl } from '../../services/api';
 import { useSystemConfig } from '../../hooks/useSystemConfig';
 import { PageHeader, StatusBadge, Modal, LoadingSpinner, AlertBanner } from '../../components/UI';
 
@@ -151,7 +151,7 @@ export default function TemplatesPage() {
 
   const downloadFile = (id, format) => {
     const token = sessionStorage.getItem('aepgs_token');
-    window.open(`/api/templates/${id}/download?format=${format}&token=${token}`, '_blank');
+    window.open(buildApiUrl(`/templates/${id}/download?format=${format}&token=${token}`), '_blank');
   };
 
   if (loading) return <LoadingSpinner />;

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Sparkles, CheckCircle2, Download, Send } from 'lucide-react';
-import api from '../../services/api';
+import api, { buildApiUrl } from '../../services/api';
 import { useSystemConfig } from '../../hooks/useSystemConfig';
 import { PageHeader, LoadingSpinner, AlertBanner } from '../../components/UI';
 
@@ -84,7 +84,7 @@ export default function GeneratePapersPage() {
 
   const downloadPdf = (setId) => {
     const token = sessionStorage.getItem('aepgs_token');
-    window.open(`/api/papers/sets/${setId}/pdf?token=${token}`, '_blank');
+    window.open(buildApiUrl(`/papers/sets/${setId}/pdf?token=${token}`), '_blank');
   };
 
   const filteredSyllabi = syllabi.filter((sy) => (sy.subjectId?._id || sy.subjectId) === form.subjectId);

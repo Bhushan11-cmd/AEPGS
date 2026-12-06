@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Download, FileSpreadsheet } from 'lucide-react';
-import api from '../../services/api';
+import api, { buildApiUrl } from '../../services/api';
 import { PageHeader, LoadingSpinner, EmptyState } from '../../components/UI';
 
 export default function TeacherTemplatesPage() {
@@ -16,7 +16,7 @@ export default function TeacherTemplatesPage() {
 
   const downloadFile = (id, format) => {
     const token = sessionStorage.getItem('aepgs_token');
-    window.open(`/api/templates/${id}/download?format=${format}&token=${token}`, '_blank');
+    window.open(buildApiUrl(`/templates/${id}/download?format=${format}&token=${token}`), '_blank');
   };
 
   if (loading) return <LoadingSpinner />;
