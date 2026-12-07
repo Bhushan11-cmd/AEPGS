@@ -201,6 +201,29 @@ const run = async () => {
     const patternId = patRes.data.pattern._id;
     console.log('[PASS] 6. Syllabus & Paper Pattern validation');
 
+    // 6b. Question Bank Template create & guarded delete (department isolation + teacher RBAC)
+    const tplCreateRes = await request('POST', '/templates', {
+      token: deptToken,
+      body: { name: 'Temp Delete Template', version: '1.0', subjectId, allowedMarks: [2, 5] },
+    });
+    assert.strictEqual(tplCreateRes.status, 201);
+    const tempTplId = tplCreateRes.data.template._id;
+
+    const teacherDelTpl = await request('DELETE', `/templates/${tempTplId}`, { token: t1Token });
+    assert.strictEqual(teacherDelTpl.status, 403);
+
+    const itDeptLogin = await request('POST', '/auth/login', {
+      body: { email: 'it@examgen.edu', password: 'Dept@123456', expectedRole: 'department' },
+    });
+    const crossDeptDelTpl = await request('DELETE', `/templates/${tempTplId}`, { token: itDeptLogin.data.token });
+    assert.strictEqual(crossDeptDelTpl.status, 404);
+
+    const delTplRes = await request('DELETE', `/templates/${tempTplId}`, { token: deptToken });
+    assert.strictEqual(delTplRes.status, 200);
+    const missingDelTpl = await request('DELETE', `/templates/${tempTplId}`, { token: deptToken });
+    assert.strictEqual(missingDelTpl.status, 404);
+    console.log('[PASS] 6b. Question Bank Template guarded delete & RBAC verified');
+
     // 7. Insufficient question bank check
     const failGen = await request('POST', '/papers/generate', {
       token: t1Token,

@@ -1,4 +1,7 @@
+const fs = require('fs');
+const mongoose = require('mongoose');
 const QuestionBankTemplate = require('../models/QuestionBankTemplate');
+const QuestionBankUpload = require('../models/QuestionBankUpload');
 const Subject = require('../models/Subject');
 const Department = require('../models/Department');
 const User = require('../models/User');
@@ -267,4 +270,43 @@ const downloadTemplate = asyncHandler(async (req, res) => {
   res.end();
 });
 
-module.exports = { getTemplates, createTemplate, updateTemplate, assignTemplate, downloadTemplate };
+const deleteTemplate = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    throw new AppError('Invalid template ID.', 400);
+  }
+
+  const template = await QuestionBankTemplate.findOne({ _id: id, departmentId: req.user.departmentId });
+  if (!template) throw new AppError('Template not found.', 404);
+
+  if (template.filePath) {
+    try {
+      if (fs.existsSync(template.filePath)) fs.unlinkSync(template.filePath);
+    } catch {
+      // Ignore missing/locked local file cleanup errors
+    }
+  }
+
+  await QuestionBankUpload.updateMany(
+    { templateId: template._id },
+    { $set: { templateId: null } }
+  );
+
+  await QuestionBankTemplate.deleteOne({ _id: template._id, departmentId: req.user.departmentId });
+
+  await logAudit({
+    user: req.user,
+    action: 'TEMPLATE_DELETED',
+    recordType: 'QuestionBankTemplate',
+    recordId: template._id,
+    details: { name: template.name, version: template.version },
+    req,
+  });
+
+  res.json({
+    success: true,
+    message: `Template "${template.name} (v${template.version})" deleted successfully.`,
+  });
+});
+
+module.exports = { getTemplates, createTemplate, updateTemplate, deleteTemplate, assignTemplate, downloadTemplate };

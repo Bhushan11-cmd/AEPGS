@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Plus, Download, Users, Edit3, X } from 'lucide-react';
+import { Plus, Download, Users, Edit3, Trash2, X } from 'lucide-react';
 import api, { buildApiUrl } from '../../services/api';
 import { useSystemConfig } from '../../hooks/useSystemConfig';
 import { PageHeader, StatusBadge, Modal, LoadingSpinner, AlertBanner } from '../../components/UI';
@@ -24,6 +24,8 @@ export default function TemplatesPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [assignModal, setAssignModal] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const [selectedTeachers, setSelectedTeachers] = useState([]);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -154,13 +156,30 @@ export default function TemplatesPage() {
     window.open(buildApiUrl(`/templates/${id}/download?format=${format}&token=${token}`), '_blank');
   };
 
+  const handleDeleteTemplate = async () => {
+    if (!deleteTarget) return;
+    setErr('');
+    setMsg('');
+    setDeleting(true);
+    try {
+      const { data } = await api.delete(`/templates/${deleteTarget._id}`);
+      setMsg(data.message || 'Question bank template deleted.');
+      setDeleteTarget(null);
+      load();
+    } catch (error) {
+      setErr(error.response?.data?.message || 'Failed to delete template.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   if (loading) return <LoadingSpinner />;
 
   return (
     <div>
       <PageHeader
         title="Question Bank Templates"
-        subtitle="Create, edit, and distribute standardized Excel/CSV templates to teachers"
+        subtitle="Create, edit, delete, and distribute standardized Excel/CSV templates to teachers"
         actions={
           <button
             onClick={openCreateModal}
@@ -220,6 +239,12 @@ export default function TemplatesPage() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-800 text-xs font-semibold hover:bg-slate-200"
               >
                 <Users className="w-3.5 h-3.5" /> Assign Teachers
+              </button>
+              <button
+                onClick={() => setDeleteTarget(t)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete
               </button>
             </div>
           </div>
@@ -393,11 +418,42 @@ export default function TemplatesPage() {
             <button type="button" onClick={() => setAssignModal(null)} className="px-4 py-2 rounded-lg border border-slate-300 text-sm">
               Cancel
             </button>
-            <button type="submit" className="px-4 py-2 rounded-lg bg-blue-900 text-white text-sm font-semibold">
+              <button type="submit" className="px-4 py-2 rounded-lg bg-blue-900 text-white text-sm font-semibold">
               Save Assignments
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={!!deleteTarget}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        title="Delete Question Bank Template"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-slate-700">
+            Are you sure you want to permanently delete template{' '}
+            <strong>{deleteTarget?.name}</strong> (v{deleteTarget?.version})? Teachers will no longer be able to download this template.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => setDeleteTarget(null)}
+              className="px-4 py-2 rounded-lg border border-slate-300 text-sm disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={handleDeleteTemplate}
+              className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-50"
+            >
+              {deleting ? 'Deleting...' : 'Delete Template'}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

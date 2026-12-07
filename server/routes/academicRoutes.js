@@ -25,6 +25,7 @@ router.delete('/syllabi/:id', authorize('department'), syllabusCtrl.deleteSyllab
 router.get('/templates', authorize('department', 'teacher'), templateCtrl.getTemplates);
 router.post('/templates', authorize('department'), uploadTemplateFile.single('file'), verifyUploadedFile, templateCtrl.createTemplate);
 router.put('/templates/:id', authorize('department'), templateCtrl.updateTemplate);
+router.delete('/templates/:id', authorize('department'), templateCtrl.deleteTemplate);
 router.post('/templates/:id/assign', authorize('department'), templateCtrl.assignTemplate);
 router.get('/templates/:id/download', authorize('department', 'teacher'), templateCtrl.downloadTemplate);
 
