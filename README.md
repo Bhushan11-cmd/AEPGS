@@ -105,7 +105,7 @@ Default seeded Admin credentials (from `.env`):
 - **Password:** `Admin@123456`
 
 ### 2. Demo Environment & Active Login Credentials
-To initialize a sample **Computer Science (CS)** department, subjects, and sample records during development, run `npm run seed:demo` inside `server/`.
+To initialize sample **Computer Science (CS)** and **Information Technology (IT)** departments, teachers, subjects, and assignments during development (keeping the question bank empty), run `npm run seed:demo` inside `server/`.
 
 #### Active Login Credentials
 
@@ -113,11 +113,15 @@ To initialize a sample **Computer Science (CS)** department, subjects, and sampl
 |---|---|---|---|
 | **Admin** | `admin@examgen.edu` | `Admin@123456` | System-wide administrator |
 | **Department (CS)** | `cs.dept@examgen.edu` | `Demo@123456` | Computer Science coordinator |
-| **Teacher 1** | `teacher1@examgen.edu` | `Demo@123456` | Assigned: `DBMS`, `Java` |
-| **Teacher 3** | `teacher3@examgen.edu` | `Demo@123456` | Assigned: `DBMS`, `Computer Networks` |
-| **Pending Teacher** | `pending.teacher@examgen.edu` | `Demo@123456` | Blocked until CS Department approves |
+| **CS Teacher 1** | `teacher1@examgen.edu` | `Demo@123456` | Assigned: `DBMS`, `Java` |
+| **CS Teacher 3** | `teacher3@examgen.edu` | `Demo@123456` | Assigned: `DBMS`, `Computer Networks` |
+| **CS Pending Teacher** | `pending.teacher@examgen.edu` | `Demo@123456` | Blocked until CS Department approves |
+| **Department (IT)** | `it.dept@examgen.edu` | `Demo@123456` | Information Technology coordinator |
+| **IT Teacher 1** | `it.teacher1@examgen.edu` | `Demo@123456` | Assigned: `Operating Systems`, `Web Technologies` |
+| **IT Teacher 2** | `it.teacher2@examgen.edu` | `Demo@123456` | Assigned: `Operating Systems` |
+| **IT Pending Teacher** | `it.pending@examgen.edu` | `Demo@123456` | Blocked until IT Department approves |
 
-> **Note:** `teacher2` and `teacher4` logins have been removed from active credentials and the question bank starts cleared (`0` questions). Teachers can upload `.xlsx`, `.csv`, or `.docx` question banks from **Upload Question Bank** for Department approval before generating Set A/B/C papers.
+> **Note:** Legacy CS `teacher2` and `teacher4` logins remain removed and the question bank starts cleared (`0` questions). Teachers can upload `.xlsx`, `.csv`, or `.docx` question banks from **Upload Question Bank** for Department approval before generating Set A/B/C papers.
 
 ### 3. Frontend Setup
 ```bash
