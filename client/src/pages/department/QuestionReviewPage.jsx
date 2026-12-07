@@ -36,6 +36,8 @@ export default function QuestionReviewPage() {
 
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [clearBankOpen, setClearBankOpen] = useState(false);
+  const [clearingBank, setClearingBank] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -177,6 +179,30 @@ export default function QuestionReviewPage() {
     }
   };
 
+  const hasAnyDepartmentQuestions = subjects.some((s) => (s.questionStats?.total || 0) > 0);
+  const hasSelectedSubjectQuestions =
+    selectedSubject && ((selectedSubject.questionStats?.total || 0) > 0 || questions.length > 0);
+
+  const confirmClearQuestionBank = async () => {
+    setClearingBank(true);
+    setErr('');
+    setMsg('');
+    try {
+      const payload = selectedSubject ? { subjectId: selectedSubject._id } : {};
+      const { data } = await api.post('/questions/clear', payload);
+      setMsg(data.message || 'Question bank cleared.');
+      setClearBankOpen(false);
+      setSelectedIds([]);
+      await loadSubjects();
+      if (selectedSubject) await loadQuestions();
+    } catch (error) {
+      setErr(error.response?.data?.message || 'Failed to clear question bank.');
+      setClearBankOpen(false);
+    } finally {
+      setClearingBank(false);
+    }
+  };
+
   const allSelected = questions.length > 0 && selectedIds.length === questions.length;
   const toggleSelectAll = () => {
     if (allSelected) {
@@ -243,6 +269,16 @@ export default function QuestionReviewPage() {
                   <Trash2 className="w-4 h-4" /> Delete Selected ({selectedIds.length})
                 </button>
               </>
+            )}
+            {(selectedSubject ? hasSelectedSubjectQuestions : hasAnyDepartmentQuestions) && (
+              <button
+                type="button"
+                onClick={() => setClearBankOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-rose-300 bg-white text-rose-700 text-xs font-semibold hover:bg-rose-50"
+              >
+                <Trash2 className="w-4 h-4" />
+                {selectedSubject ? 'Clear Subject Bank' : 'Clear All Question Review'}
+              </button>
             )}
           </div>
         }
@@ -581,6 +617,42 @@ export default function QuestionReviewPage() {
               {bulkDeleting
                 ? 'Deleting...'
                 : `Delete ${selectedIds.length} Question${selectedIds.length === 1 ? '' : 's'}`}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Clear Question Bank Modal */}
+      <Modal
+        open={clearBankOpen}
+        onClose={() => !clearingBank && setClearBankOpen(false)}
+        title={selectedSubject ? `Clear ${selectedSubject.code} Question Bank` : 'Clear Question Bank Review'}
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4 text-sm">
+          <p className="text-slate-700">
+            Are you sure you want to permanently clear{' '}
+            <strong>
+              {selectedSubject ? `all questions in ${selectedSubject.name}` : 'all question bank review records across your department'}
+            </strong>
+            ? Questions already referenced in generated exam papers will be preserved safely.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={clearingBank}
+              onClick={() => setClearBankOpen(false)}
+              className="px-4 py-2 rounded-lg border border-slate-300 text-sm disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={clearingBank}
+              onClick={confirmClearQuestionBank}
+              className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-60"
+            >
+              {clearingBank ? 'Clearing...' : 'Clear Question Bank'}
             </button>
           </div>
         </div>

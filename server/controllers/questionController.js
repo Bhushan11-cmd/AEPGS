@@ -283,29 +283,7 @@ const deleteQuestion = asyncHandler(async (req, res) => {
   res.json({ success: true, message: 'Question deleted.' });
 });
 
-const bulkDeleteQuestions = asyncHandler(async (req, res) => {
-  const { questionIds } = req.body;
-  if (!Array.isArray(questionIds) || questionIds.length === 0) {
-    throw new AppError('Select at least one question to delete.', 400);
-  }
-
-  const uniqueIds = [...new Set(questionIds.map((id) => String(id).trim()).filter(Boolean))];
-  const invalidIds = uniqueIds.filter((id) => !mongoose.Types.ObjectId.isValid(id));
-  if (invalidIds.length > 0) {
-    throw new AppError('One or more question IDs are invalid.', 400);
-  }
-
-  const questions = await Question.find({
-    _id: { $in: uniqueIds },
-    departmentId: req.user.departmentId,
-  })
-    .select('_id questionCode createdBy approvalStatus')
-    .lean();
-
-  if (questions.length === 0) {
-    throw new AppError('No matching questions found.', 404);
-  }
-
+const deleteEligibleQuestions = async ({ req, questions, auditAction, extraDetails = {} }) => {
   let eligible = questions;
   let skippedUnauthorized = 0;
   let skippedApproved = 0;
@@ -362,27 +340,104 @@ const bulkDeleteQuestions = asyncHandler(async (req, res) => {
 
   await logAudit({
     user: req.user,
-    action: 'QUESTIONS_BULK_DELETED',
+    action: auditAction,
     recordType: 'Question',
     details: {
       deletedCount,
       skippedCount,
-      questionCodes: deletable.map((q) => q.questionCode),
+      questionCodes: deletable.slice(0, 100).map((q) => q.questionCode),
+      ...extraDetails,
     },
     req,
   });
 
-  res.json({
-    success: true,
+  return {
     deletedCount,
     skippedCount,
     message:
       skippedCount > 0
         ? req.user.role === 'department'
-          ? `Deleted ${deletedCount} question(s). ${skippedCount} question(s) were skipped because they are already used in generated papers.`
-          : `Deleted ${deletedCount} question(s). ${skippedCount} question(s) were skipped (approved, unauthorized, or used in papers).`
+          ? `Cleared ${deletedCount} question(s). ${skippedCount} question(s) were skipped because they are used in generated papers.`
+          : `Cleared ${deletedCount} question(s). ${skippedCount} question(s) were skipped (approved, unauthorized, or used in papers).`
         : `${deletedCount} question(s) deleted.`,
+  };
+};
+
+const bulkDeleteQuestions = asyncHandler(async (req, res) => {
+  const { questionIds } = req.body;
+  if (!Array.isArray(questionIds) || questionIds.length === 0) {
+    throw new AppError('Select at least one question to delete.', 400);
+  }
+
+  const uniqueIds = [...new Set(questionIds.map((id) => String(id).trim()).filter(Boolean))];
+  const invalidIds = uniqueIds.filter((id) => !mongoose.Types.ObjectId.isValid(id));
+  if (invalidIds.length > 0) {
+    throw new AppError('One or more question IDs are invalid.', 400);
+  }
+
+  const questions = await Question.find({
+    _id: { $in: uniqueIds },
+    departmentId: req.user.departmentId,
+  })
+    .select('_id questionCode createdBy approvalStatus')
+    .lean();
+
+  if (questions.length === 0) {
+    throw new AppError('No matching questions found.', 404);
+  }
+
+  const outcome = await deleteEligibleQuestions({
+    req,
+    questions,
+    auditAction: 'QUESTIONS_BULK_DELETED',
   });
+
+  res.json({ success: true, ...outcome });
+});
+
+const clearQuestionBank = asyncHandler(async (req, res) => {
+  const { subjectId = '', approvalStatus = '' } = req.body || {};
+  const filter = { departmentId: req.user.departmentId };
+
+  if (subjectId) {
+    if (!mongoose.Types.ObjectId.isValid(subjectId)) {
+      throw new AppError('Invalid subject ID.', 400);
+    }
+    filter.subjectId = subjectId;
+  }
+
+  if (approvalStatus && ['Pending', 'Approved', 'Needs Revision', 'Rejected'].includes(approvalStatus)) {
+    filter.approvalStatus = approvalStatus;
+  }
+
+  if (req.user.role === 'teacher') {
+    filter.createdBy = req.user._id;
+  }
+
+  const questions = await Question.find(filter)
+    .select('_id questionCode createdBy approvalStatus')
+    .lean();
+
+  if (questions.length === 0) {
+    return res.json({
+      success: true,
+      deletedCount: 0,
+      skippedCount: 0,
+      message: 'Question bank is already empty.',
+    });
+  }
+
+  const outcome = await deleteEligibleQuestions({
+    req,
+    questions,
+    auditAction: 'QUESTION_BANK_CLEARED',
+    extraDetails: {
+      subjectId: subjectId || 'all',
+      approvalStatus: approvalStatus || 'all',
+    },
+  });
+
+  res.json({ success: true, ...outcome });
 });
 
 const reviewQuestion = asyncHandler(async (req, res) => {
@@ -793,6 +848,7 @@ module.exports = {
   updateQuestion,
   deleteQuestion,
   bulkDeleteQuestions,
+  clearQuestionBank,
   reviewQuestion,
   bulkReviewQuestions,
   uploadPreview,

@@ -80,6 +80,8 @@ export default function TeacherQuestionBankPage() {
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [clearBankOpen, setClearBankOpen] = useState(false);
+  const [clearingBank, setClearingBank] = useState(false);
 
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -289,6 +291,31 @@ export default function TeacherQuestionBankPage() {
     }
   };
 
+  const hasAnyTeacherQuestions = subjectSummaries.some((s) => (s.stats?.total || 0) > 0);
+  const hasSelectedSubjectQuestions =
+    selectedSubject && ((selectedSubject.stats?.total || 0) > 0 || questions.length > 0);
+
+  const confirmClearTeacherQuestions = async () => {
+    setClearingBank(true);
+    setErr('');
+    setMsg('');
+    try {
+      const payload = selectedSubject ? { subjectId: selectedSubject._id } : {};
+      const { data } = await api.post('/questions/clear', payload);
+      setMsg(data.message || 'Question bank cleared.');
+      setClearBankOpen(false);
+      setSelectedIds([]);
+      setPage(1);
+      await loadSummaries();
+      if (selectedSubject) await loadQuestions();
+    } catch (error) {
+      setErr(error.response?.data?.message || 'Failed to clear question bank.');
+      setClearBankOpen(false);
+    } finally {
+      setClearingBank(false);
+    }
+  };
+
   if (summaryLoading) return <LoadingSpinner label="Loading assigned subjects..." />;
 
   return (
@@ -318,6 +345,16 @@ export default function TeacherQuestionBankPage() {
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 text-white text-sm font-semibold hover:bg-blue-800"
               >
                 <Plus className="w-4 h-4" /> Add Question
+              </button>
+            )}
+            {(selectedSubject ? hasSelectedSubjectQuestions : hasAnyTeacherQuestions) && (
+              <button
+                type="button"
+                onClick={() => setClearBankOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-rose-300 bg-rose-50 text-rose-700 text-sm font-semibold hover:bg-rose-100"
+              >
+                <Trash2 className="w-4 h-4" />
+                {selectedSubject ? 'Clear Subject Questions' : 'Clear Question Bank'}
               </button>
             )}
           </div>
@@ -986,6 +1023,42 @@ export default function TeacherQuestionBankPage() {
               className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-60"
             >
               {bulkDeleting ? 'Deleting...' : `Delete ${selectedIds.length} Question${selectedIds.length === 1 ? '' : 's'}`}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Clear Question Bank Modal */}
+      <Modal
+        open={clearBankOpen}
+        onClose={() => !clearingBank && setClearBankOpen(false)}
+        title={selectedSubject ? `Clear ${selectedSubject.code} Questions` : 'Clear My Question Bank'}
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4 text-sm">
+          <p className="text-slate-700">
+            Are you sure you want to delete{' '}
+            <strong>
+              {selectedSubject ? `your non-approved questions in ${selectedSubject.name}` : 'all your non-approved questions across assigned subjects'}
+            </strong>
+            ? Approved questions or questions used in generated papers are preserved safely.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={clearingBank}
+              onClick={() => setClearBankOpen(false)}
+              className="px-4 py-2 rounded-lg border border-slate-300 text-sm disabled:opacity-60"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={clearingBank}
+              onClick={confirmClearTeacherQuestions}
+              className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-60"
+            >
+              {clearingBank ? 'Clearing...' : 'Clear Question Bank'}
             </button>
           </div>
         </div>

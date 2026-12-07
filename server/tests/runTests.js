@@ -356,6 +356,41 @@ const run = async () => {
     assert.strictEqual(appBatch.data.batch.status, 'Approved');
     console.log('[PASS] 10. Paper submission, Department approval & final versioned PDFs');
 
+    // 10b. Clear Question Bank endpoints for Teacher and Department (preserving paper-used/approved)
+    const extraPendingRes = await request('POST', '/questions', {
+      token: t1Token,
+      body: {
+        subjectId,
+        syllabusId,
+        syllabusVersion: '1.0',
+        unitNumber: 1,
+        topic: 'Temporary Pending Question',
+        questionText: 'Temporary pending question added to test teacher clear question bank.',
+        questionType: 'Short Answer',
+        marks: 2,
+        difficulty: 'Easy',
+        bloomLevel: 'Remember',
+      },
+    });
+    assert.strictEqual(extraPendingRes.status, 201);
+
+    const teacherClearRes = await request('POST', '/questions/clear', {
+      token: t1Token,
+      body: { subjectId },
+    });
+    assert.strictEqual(teacherClearRes.status, 200);
+    assert.strictEqual(teacherClearRes.data.deletedCount, 1);
+    assert.ok(teacherClearRes.data.skippedCount > 0);
+
+    const deptClearRes = await request('POST', '/questions/clear', {
+      token: deptToken,
+      body: { subjectId },
+    });
+    assert.strictEqual(deptClearRes.status, 200);
+    assert.strictEqual(deptClearRes.data.deletedCount, 3);
+    assert.strictEqual(deptClearRes.data.skippedCount, 21);
+    console.log('[PASS] 10b. Clear Question Bank verified for Teacher and Department roles');
+
     console.log('\nALL 10 E2E ACCEPTANCE TESTS PASSED SUCCESSFULLY!');
   } finally {
     await mongoose.connection.db.dropDatabase();

@@ -34,6 +34,7 @@ router.get('/questions', authorize('department', 'teacher'), questionCtrl.getQue
 router.post('/questions', authorize('department', 'teacher'), questionCtrl.createQuestion);
 router.put('/questions/:id', authorize('department', 'teacher'), questionCtrl.updateQuestion);
 router.post('/questions/bulk-delete', authorize('department', 'teacher'), questionCtrl.bulkDeleteQuestions);
+router.post('/questions/clear', authorize('department', 'teacher'), questionCtrl.clearQuestionBank);
 router.delete('/questions/:id', authorize('department', 'teacher'), questionCtrl.deleteQuestion);
 router.patch('/questions/:id/review', authorize('department'), questionCtrl.reviewQuestion);
 router.post('/questions/bulk-review', authorize('department'), questionCtrl.bulkReviewQuestions);
