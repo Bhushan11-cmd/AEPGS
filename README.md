@@ -105,7 +105,7 @@ Default seeded Admin credentials (from `.env`):
 - **Password:** `Admin@123456`
 
 ### 2. Demo Environment & Active Login Credentials
-To initialize sample **Computer Science (CS)** and **Information Technology (IT)** departments, teachers, subjects, and assignments during development (keeping the question bank empty), run `npm run seed:demo` inside `server/`.
+To initialize sample **Computer Science (CS)** and **Information Technology (IT)** departments, teachers, subjects, active 5-unit syllabi, and assignments during development (keeping the question bank empty), run `npm run seed:demo` inside `server/`.
 
 #### Active Login Credentials
 
