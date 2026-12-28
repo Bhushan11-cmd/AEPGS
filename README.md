@@ -102,7 +102,13 @@ flowchart TD
 ```bash
 cd Automated-Exam-Paper-Generation/server
 npm install
-# Configure .env (MONGO_URI, JWT_SECRET, SMTP_* optional, GEMINI_* optional for AI extraction)
+# Configure .env (MONGO_URI, JWT_SECRET, EMAIL_PROVIDER=brevo for Render Free, GEMINI_* optional for AI extraction)
+# Free HTTPS Email API (Brevo - 300 emails/day free forever, port 443):
+# EMAIL_PROVIDER=brevo
+# BREVO_API_KEY=xkeysib-<your_brevo_v3_key>
+# EMAIL_FROM=<your_verified_sender_email>
+# EMAIL_FROM_NAME="Examportal"
+# EMAIL_REPLY_TO=<your_gmail_or_reply_address>
 # GEMINI_API_KEY=<your_key>
 # GEMINI_MODEL=gemini-3.5-flash-lite
 # GEMINI_TIMEOUT_MS=120000

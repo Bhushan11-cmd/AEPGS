@@ -25,12 +25,15 @@ const parseEmailAddress = (raw = '', fallbackName = '') => {
 
 const sanitizeSecrets = (raw = '') => {
   let msg = String(raw || '');
+  const brevoKey = (process.env.BREVO_API_KEY || '').trim();
   const apiKey = (process.env.SENDGRID_API_KEY || '').trim();
   const smtpPass = (process.env.SMTP_PASS || process.env.EMAIL_PASS || '').trim();
+  if (brevoKey) msg = msg.split(brevoKey).join('[REDACTED]');
   if (apiKey) msg = msg.split(apiKey).join('[REDACTED]');
   if (smtpPass) msg = msg.split(smtpPass).join('[REDACTED]');
   msg = msg
     .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/xkeysib-[A-Za-z0-9._-]+/gi, '[REDACTED_BREVO_KEY]')
     .replace(/SG\.[A-Za-z0-9._-]+/g, '[REDACTED_SENDGRID_KEY]')
     .replace(/(password|pass|api[_-]?key|token|secret)\s*[:=]\s*[^\s,;]+/gi, '$1=[REDACTED]');
   return msg;

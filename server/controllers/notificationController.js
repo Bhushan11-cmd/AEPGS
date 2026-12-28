@@ -714,8 +714,10 @@ const testEmailSystem = asyncHandler(async (req, res) => {
   }
 
   const endpointDesc =
-    providerStatus.provider === 'sendgrid'
-      ? 'SendGrid HTTPS API'
+    providerStatus.provider === 'brevo'
+      ? 'Brevo HTTPS API v3 (port 443)'
+      : providerStatus.provider === 'sendgrid'
+      ? 'SendGrid HTTPS API (port 443)'
       : `${providerStatus.host}:${providerStatus.port}`;
 
   res.json({

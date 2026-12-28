@@ -5,6 +5,32 @@ const { parseEmailAddress, sanitizeSecrets } = require('../services/sendgridProv
 let cachedTransporter = null;
 let overrideTransporter = null;
 let overrideSendGridSender = null;
+let overrideBrevoSender = null;
+
+const getBrevoConfig = () => {
+  const apiKey = (process.env.BREVO_API_KEY || '').trim();
+  const rawFrom = (process.env.EMAIL_FROM || '').trim();
+  const defaultName = (process.env.EMAIL_FROM_NAME || process.env.SMTP_FROM_NAME || 'Examportal').trim();
+  const parsedFrom = parseEmailAddress(rawFrom, defaultName);
+
+  const rawReplyTo = (process.env.EMAIL_REPLY_TO || '').trim();
+  const parsedReplyTo = parseEmailAddress(rawReplyTo);
+
+  return {
+    apiKey,
+    rawFrom,
+    fromEmail: parsedFrom.email,
+    fromName: parsedFrom.name,
+    rawReplyTo,
+    replyTo: parsedReplyTo.email,
+    replyToValid: !rawReplyTo || EMAIL_REGEX.test(parsedReplyTo.email),
+  };
+};
+
+const isBrevoConfigured = () => {
+  const cfg = getBrevoConfig();
+  return Boolean(cfg.apiKey && cfg.fromEmail && EMAIL_REGEX.test(cfg.fromEmail));
+};
 
 const getSendGridConfig = () => {
   const apiKey = (process.env.SENDGRID_API_KEY || '').trim();
@@ -60,11 +86,13 @@ const isSmtpConfigured = () => {
 
 /**
  * Determine active email provider:
+ * - 'brevo': Brevo Transactional HTTPS API v3 (port 443, permanent free tier 300/day)
  * - 'sendgrid': SendGrid Mail Send HTTPS API (port 443)
  * - 'smtp': Optional local development SMTP transport
  * - 'dev': Local dev/test log-only fallback when no provider credentials are present
  */
 const getEmailProvider = () => {
+  if (overrideBrevoSender) return 'brevo';
   if (overrideSendGridSender) return 'sendgrid';
   if (overrideTransporter) return 'smtp';
 
@@ -75,9 +103,12 @@ const getEmailProvider = () => {
   if (legacyMode === 'smtp') return 'smtp';
 
   if (process.env.NODE_ENV === 'production') {
-    return 'sendgrid';
+    if (isBrevoConfigured()) return 'brevo';
+    if (isSendGridConfigured()) return 'sendgrid';
+    return 'brevo';
   }
 
+  if (isBrevoConfigured()) return 'brevo';
   if (isSendGridConfigured()) return 'sendgrid';
   if (isSmtpConfigured()) return 'smtp';
   return 'dev';
@@ -85,19 +116,26 @@ const getEmailProvider = () => {
 
 /**
  * Determine active email delivery mode:
+ * - 'brevo': Brevo HTTPS API configured (or test Brevo sender injected)
+ * - 'brevo_required': Brevo selected or production mode, missing BREVO_API_KEY / EMAIL_FROM
  * - 'sendgrid': SendGrid configured (or test SendGrid sender injected)
- * - 'sendgrid_required': SendGrid selected or production mode, missing SENDGRID_API_KEY / EMAIL_FROM
+ * - 'sendgrid_required': SendGrid selected, missing SENDGRID_API_KEY / EMAIL_FROM
  * - 'smtp': Local dev SMTP configured (or test transporter injected)
  * - 'smtp_required': Explicit EMAIL_PROVIDER=smtp locally without SMTP credentials
- * - 'smtp_disabled_production': SMTP is blocked in production; must use SendGrid HTTPS API
+ * - 'smtp_disabled_production': SMTP is blocked in production; must use HTTPS API (brevo/sendgrid)
  * - 'invalid_provider': Unsupported EMAIL_PROVIDER value
  * - 'dev': Local development mode without provider credentials (logs locally as logged_dev)
  */
 const getEmailMode = () => {
+  if (overrideBrevoSender) return 'brevo';
   if (overrideSendGridSender) return 'sendgrid';
   if (overrideTransporter) return 'smtp';
 
   const provider = getEmailProvider();
+
+  if (provider === 'brevo') {
+    return isBrevoConfigured() ? 'brevo' : 'brevo_required';
+  }
 
   if (provider === 'sendgrid') {
     return isSendGridConfigured() ? 'sendgrid' : 'sendgrid_required';
@@ -112,7 +150,7 @@ const getEmailMode = () => {
 
   if (provider === 'dev') {
     if (process.env.NODE_ENV === 'production') {
-      return 'sendgrid_required';
+      return 'brevo_required';
     }
     return 'dev';
   }
@@ -169,11 +207,59 @@ const setTestSendGridSender = (customSender) => {
 
 const getTestSendGridSender = () => overrideSendGridSender;
 
+const setTestBrevoSender = (customSender) => {
+  overrideBrevoSender = customSender;
+};
+
+const getTestBrevoSender = () => overrideBrevoSender;
+
 const verifyEmailConfiguration = async () => {
   const mode = getEmailMode();
   const provider = getEmailProvider();
+  const brevoCfg = getBrevoConfig();
   const sgCfg = getSendGridConfig();
   const smtpCfg = getSmtpConfig();
+
+  if (mode === 'brevo') {
+    if (!brevoCfg.replyToValid) {
+      return {
+        configured: false,
+        verified: false,
+        provider: 'brevo',
+        mode,
+        errorCode: 'EMAIL_REPLY_TO_INVALID',
+        message: 'EMAIL_REPLY_TO is not a valid email address.',
+      };
+    }
+
+    return {
+      configured: true,
+      verified: true,
+      provider: 'brevo',
+      mode: 'brevo',
+      endpoint: 'https://api.brevo.com/v3/smtp/email',
+      port: 443,
+      fromEmail: brevoCfg.fromEmail || 'mocked-test-sender',
+      replyTo: brevoCfg.replyTo || null,
+      message: `Brevo HTTPS API v3 configured on port 443 (from: ${brevoCfg.fromEmail || 'test sender'}).`,
+    };
+  }
+
+  if (mode === 'brevo_required') {
+    const missing = [];
+    if (!brevoCfg.apiKey) missing.push('BREVO_API_KEY');
+    if (!brevoCfg.fromEmail) missing.push('EMAIL_FROM');
+    else if (!EMAIL_REGEX.test(brevoCfg.fromEmail)) missing.push('valid EMAIL_FROM address');
+
+    return {
+      configured: false,
+      verified: false,
+      provider: 'brevo',
+      mode,
+      errorCode: 'EMAIL_CONFIG_MISSING',
+      message: `Brevo email delivery is not configured. Missing or invalid: ${missing.join(', ')}. Ensure EMAIL_FROM is a verified sender in Brevo.`,
+    };
+  }
 
   if (mode === 'sendgrid') {
     if (!sgCfg.replyToValid) {
@@ -224,7 +310,7 @@ const verifyEmailConfiguration = async () => {
       mode,
       errorCode: 'SMTP_DISABLED_IN_PRODUCTION',
       message:
-        'SMTP is disabled in production because cloud hosts such as Render Free block outbound SMTP ports. Set EMAIL_PROVIDER=sendgrid, SENDGRID_API_KEY, and EMAIL_FROM.',
+        'SMTP is disabled in production because Render Free blocks outbound SMTP ports 465 and 587. Set EMAIL_PROVIDER=brevo, BREVO_API_KEY, and EMAIL_FROM.',
     };
   }
 
@@ -235,7 +321,7 @@ const verifyEmailConfiguration = async () => {
       provider,
       mode,
       errorCode: 'INVALID_EMAIL_PROVIDER',
-      message: `Unsupported EMAIL_PROVIDER "${provider}". Supported values: sendgrid, smtp.`,
+      message: `Unsupported EMAIL_PROVIDER "${provider}". Supported values: brevo, sendgrid, smtp.`,
     };
   }
 
@@ -294,6 +380,8 @@ const verifyEmailConfiguration = async () => {
 const verifySmtpConnection = verifyEmailConfiguration;
 
 module.exports = {
+  getBrevoConfig,
+  isBrevoConfigured,
   getSendGridConfig,
   isSendGridConfigured,
   getSmtpConfig,
@@ -306,6 +394,8 @@ module.exports = {
   setTestTransporter,
   setTestSendGridSender,
   getTestSendGridSender,
+  setTestBrevoSender,
+  getTestBrevoSender,
   verifyEmailConfiguration,
   verifySmtpConnection,
 };

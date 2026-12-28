@@ -1,6 +1,7 @@
 const EmailLog = require('../models/EmailLog');
 const EmailQueueJob = require('../models/EmailQueueJob');
 const {
+  getBrevoConfig,
   getSendGridConfig,
   getTransporter,
   getFromAddress,
@@ -8,7 +9,9 @@ const {
   getEmailMode,
   getEmailProvider,
   getTestSendGridSender,
+  getTestBrevoSender,
 } = require('../config/mailer');
+const { sendViaBrevo } = require('./brevoProvider');
 const { sendViaSendGrid, sanitizeSecrets } = require('./sendgridProvider');
 const { renderEmailTemplate } = require('./emailTemplateService');
 const { EMAIL_REGEX } = require('../utils/validators');
@@ -25,6 +28,10 @@ const isPermanentAuthError = (err) => {
   const msg = String(err?.message || '');
   return (
     code === 'EAUTH' ||
+    code === 'BREVO_AUTH_ERROR' ||
+    code === 'BREVO_UNVERIFIED_SENDER' ||
+    code === 'BREVO_BAD_REQUEST' ||
+    code === 'BREVO_INVALID_RECIPIENT' ||
     code === 'SENDGRID_AUTH_ERROR' ||
     code === 'SENDGRID_UNVERIFIED_SENDER' ||
     code === 'SENDGRID_BAD_REQUEST' ||
@@ -34,6 +41,17 @@ const isPermanentAuthError = (err) => {
 };
 
 const buildConfigErrorForMode = (mode) => {
+  if (mode === 'brevo_required') {
+    const br = getBrevoConfig();
+    const missing = [];
+    if (!br.apiKey) missing.push('BREVO_API_KEY');
+    if (!br.fromEmail || !EMAIL_REGEX.test(br.fromEmail)) missing.push('EMAIL_FROM');
+    return {
+      errorCode: 'BREVO_NOT_CONFIGURED',
+      message: `Brevo is not configured. Set ${missing.join(' and ')} in backend environment variables.`,
+    };
+  }
+
   if (mode === 'sendgrid_required') {
     const sg = getSendGridConfig();
     const missing = [];
@@ -75,6 +93,36 @@ const deliverWithActiveProvider = async ({
   html,
   attachments = [],
 }) => {
+  if (mode === 'brevo') {
+    const customSender = getTestBrevoSender();
+    if (customSender) {
+      return customSender({
+        to: recipientEmail,
+        toName: recipientName,
+        from: getFromAddress(),
+        replyTo: getReplyToAddress(),
+        subject,
+        text,
+        html,
+        attachments,
+      });
+    }
+
+    const br = getBrevoConfig();
+    return sendViaBrevo({
+      apiKey: br.apiKey,
+      fromEmail: br.fromEmail,
+      fromName: br.fromName,
+      replyTo: br.replyTo,
+      to: recipientEmail,
+      toName: recipientName,
+      subject,
+      text,
+      html,
+      attachments,
+    });
+  }
+
   if (mode === 'sendgrid') {
     const customSender = getTestSendGridSender();
     if (customSender) {
@@ -270,7 +318,7 @@ const sendEmail = async ({
   }
 
   // Missing configuration, invalid provider, or blocked SMTP in production must fail clearly
-  if (mode !== 'sendgrid' && mode !== 'smtp') {
+  if (mode !== 'brevo' && mode !== 'sendgrid' && mode !== 'smtp') {
     const cfgErr = buildConfigErrorForMode(mode);
     const log = await EmailLog.create({
       notificationId,
