@@ -5,6 +5,8 @@ const Subject = require('../models/Subject');
 const TeacherSubjectAssignment = require('../models/TeacherSubjectAssignment');
 const Question = require('../models/Question');
 const PaperBatch = require('../models/PaperBatch');
+const PaperPattern = require('../models/PaperPattern');
+const Syllabus = require('../models/Syllabus');
 const QuestionBankUpload = require('../models/QuestionBankUpload');
 const AuditLog = require('../models/AuditLog');
 const { AppError, asyncHandler } = require('../middleware/errorHandler');
@@ -573,16 +575,7 @@ const getSubjects = asyncHandler(async (req, res) => {
       .lean(),
     Question.aggregate([
       { $match: { departmentId: deptId, subjectId: { $in: subjectIds } } },
-      {
-        $group: {
-          _id: '$subjectId',
-          total: { $sum: 1 },
-          approved: { $sum: { $cond: [{ $eq: ['$approvalStatus', 'Approved'] }, 1, 0] } },
-          pending: { $sum: { $cond: [{ $eq: ['$approvalStatus', 'Pending'] }, 1, 0] } },
-          needsRevision: { $sum: { $cond: [{ $eq: ['$approvalStatus', 'Needs Revision'] }, 1, 0] } },
-          rejected: { $sum: { $cond: [{ $eq: ['$approvalStatus', 'Rejected'] }, 1, 0] } },
-        },
-      },
+      { $group: { _id: '$subjectId', total: { $sum: 1 }, approved: { $sum: { $cond: [{ $eq: ['$approvalStatus', 'Approved'] }, 1, 0] } } } },
     ]),
     PaperBatch.aggregate([
       { $match: { departmentId: deptId, subjectId: { $in: subjectIds } } },
@@ -602,7 +595,7 @@ const getSubjects = asyncHandler(async (req, res) => {
   const enriched = subjects.map((s) => ({
     ...s,
     assignedTeachers: assignMap.get(String(s._id)) || [],
-    questionStats: qMap.get(String(s._id)) || { total: 0, approved: 0, pending: 0, needsRevision: 0, rejected: 0 },
+    questionStats: qMap.get(String(s._id)) || { total: 0, approved: 0 },
     paperCount: pMap.get(String(s._id)) || 0,
   }));
 
@@ -645,18 +638,122 @@ const updateSubject = asyncHandler(async (req, res) => {
   const subject = await Subject.findOne({ _id: id, departmentId: req.user.departmentId });
   if (!subject) throw new AppError('Subject not found.', 404);
 
-  const { name, code, description, courseProgram, semester, subjectType, credits, status } = req.body;
+  const { name, code, description, courseProgram, academicYear, yearLevel, semester, subjectType, credits, totalMarks, status, isCodeSystemGenerated } = req.body;
   if (name) subject.name = name.trim();
-  if (code) subject.code = code.toUpperCase().trim();
+  if (code !== undefined) {
+    const cleanedCode = code ? String(code).toUpperCase().trim() : null;
+    subject.code = cleanedCode;
+    subject.isCodeSystemGenerated = Boolean(isCodeSystemGenerated) && Boolean(cleanedCode);
+    subject.codeMissingWarning = !cleanedCode || subject.isCodeSystemGenerated;
+  }
   if (description !== undefined) subject.description = description;
   if (courseProgram !== undefined) subject.courseProgram = courseProgram;
+  if (academicYear !== undefined) subject.academicYear = academicYear;
+  if (yearLevel !== undefined) subject.yearLevel = yearLevel;
   if (semester !== undefined) subject.semester = semester;
   if (subjectType !== undefined) subject.subjectType = subjectType;
   if (credits !== undefined) subject.credits = Number(credits);
+  if (totalMarks !== undefined) subject.totalMarks = Number(totalMarks) || 0;
   if (status && ['active', 'archived'].includes(status)) subject.status = status;
 
   await subject.save();
   res.json({ success: true, message: 'Subject updated.', subject });
+});
+
+const deleteSubject = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const deptId = req.user.departmentId;
+  const subject = await Subject.findOne({ _id: id, departmentId: deptId });
+  if (!subject) throw new AppError('Subject not found.', 404);
+
+  const [questionCount, paperCount, patternCount] = await Promise.all([
+    Question.countDocuments({ departmentId: deptId, subjectId: subject._id }),
+    PaperBatch.countDocuments({ departmentId: deptId, subjectId: subject._id }),
+    PaperPattern.countDocuments({ departmentId: deptId, subjectId: subject._id }),
+  ]);
+
+  if (questionCount > 0 || paperCount > 0 || patternCount > 0) {
+    throw new AppError(
+      `Cannot delete "${subject.name}": it is linked to ${questionCount} question(s), ${patternCount} pattern(s), and ${paperCount} paper batch(es). Please archive it instead.`,
+      400
+    );
+  }
+
+  await TeacherSubjectAssignment.deleteMany({ departmentId: deptId, subjectId: subject._id });
+  await Syllabus.deleteMany({ departmentId: deptId, subjectId: subject._id, status: 'draft' });
+  await Subject.deleteOne({ _id: subject._id });
+
+  await logAudit({
+    user: req.user,
+    action: 'SUBJECT_DELETED',
+    recordType: 'Subject',
+    recordId: subject._id,
+    details: { name: subject.name, code: subject.code },
+    req,
+  });
+
+  res.json({ success: true, message: `Subject "${subject.name}" deleted.` });
+});
+
+const bulkDeleteSubjects = asyncHandler(async (req, res) => {
+  const { subjectIds } = req.body;
+  if (!Array.isArray(subjectIds) || subjectIds.length === 0) {
+    throw new AppError('Please select at least one subject to delete.', 400);
+  }
+  const deptId = req.user.departmentId;
+  const subjects = await Subject.find({ _id: { $in: subjectIds }, departmentId: deptId }).lean();
+  if (subjects.length === 0) {
+    throw new AppError('No matching subjects found in your department.', 404);
+  }
+
+  const deleted = [];
+  const skipped = [];
+
+  for (const subject of subjects) {
+    const [questionCount, paperCount, patternCount] = await Promise.all([
+      Question.countDocuments({ departmentId: deptId, subjectId: subject._id }),
+      PaperBatch.countDocuments({ departmentId: deptId, subjectId: subject._id }),
+      PaperPattern.countDocuments({ departmentId: deptId, subjectId: subject._id }),
+    ]);
+
+    if (questionCount > 0 || paperCount > 0 || patternCount > 0) {
+      skipped.push({
+        name: subject.name,
+        code: subject.code,
+        reason: `${questionCount} question(s), ${patternCount} pattern(s), ${paperCount} paper batch(es)`,
+      });
+      continue;
+    }
+
+    await TeacherSubjectAssignment.deleteMany({ departmentId: deptId, subjectId: subject._id });
+    await Syllabus.deleteMany({ departmentId: deptId, subjectId: subject._id, status: 'draft' });
+    await Subject.deleteOne({ _id: subject._id });
+    deleted.push({ _id: subject._id, name: subject.name, code: subject.code });
+  }
+
+  await logAudit({
+    user: req.user,
+    action: 'SUBJECTS_BULK_DELETED',
+    recordType: 'Subject',
+    details: { deletedCount: deleted.length, skippedCount: skipped.length },
+    req,
+  });
+
+  const msgParts = [`Deleted ${deleted.length} subject(s).`];
+  if (skipped.length > 0) {
+    msgParts.push(
+      `Skipped ${skipped.length} protected subject(s): ${skipped.map((x) => `${x.name} (${x.reason})`).join(', ')}.`
+    );
+  }
+
+  res.json({
+    success: true,
+    deletedCount: deleted.length,
+    skippedCount: skipped.length,
+    deleted,
+    skipped,
+    message: msgParts.join(' '),
+  });
 });
 
 const assignTeacherToSubject = asyncHandler(async (req, res) => {
@@ -795,6 +892,8 @@ module.exports = {
   getSubjects,
   createSubject,
   updateSubject,
+  deleteSubject,
+  bulkDeleteSubjects,
   assignTeacherToSubject,
   removeTeacherAssignment,
   getReports,

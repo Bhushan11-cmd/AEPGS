@@ -31,6 +31,8 @@ const paperBatchSchema = new mongoose.Schema(
     patternSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
     language: { type: String, enum: ['English', 'Marathi', 'Mixed'], default: 'English' },
     numSets: { type: Number, default: 3, min: 3 },
+    useWeightage: { type: Boolean, default: false },
+    weightageSummary: { type: mongoose.Schema.Types.Mixed, default: null },
     generatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     status: {
       type: String,

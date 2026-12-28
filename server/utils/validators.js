@@ -115,11 +115,9 @@ const validateQuestionInput = (payload) => {
   }
   validateMarks(marks, 1, 100);
 
-  if (questionType !== undefined) {
-    const qt = String(questionType || '').trim();
-    if (!qt || qt.length > 100) {
-      throw new AppError('Question type must be between 1 and 100 characters.', 400);
-    }
+  const validTypes = ['MCQ', 'Short Answer', 'Long Answer', 'Numerical', 'Proof-Based'];
+  if (questionType && !validTypes.includes(questionType)) {
+    throw new AppError(`Invalid question type. Allowed: ${validTypes.join(', ')}`, 400);
   }
 
   if (questionType === 'MCQ' && options !== undefined) {

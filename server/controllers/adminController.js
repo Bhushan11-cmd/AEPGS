@@ -1,31 +1,14 @@
-const path = require('path');
 const Department = require('../models/Department');
 const User = require('../models/User');
 const Subject = require('../models/Subject');
-const TeacherSubjectAssignment = require('../models/TeacherSubjectAssignment');
-const TeacherApproval = require('../models/TeacherApproval');
-const TeacherQualification = require('../models/TeacherQualification');
-const Syllabus = require('../models/Syllabus');
-const QuestionBankTemplate = require('../models/QuestionBankTemplate');
-const QuestionBankUpload = require('../models/QuestionBankUpload');
-const QuestionImportError = require('../models/QuestionImportError');
 const Question = require('../models/Question');
-const PaperPattern = require('../models/PaperPattern');
-const PaperPatternVersion = require('../models/PaperPatternVersion');
-const PaperPatternAssignment = require('../models/PaperPatternAssignment');
 const PaperBatch = require('../models/PaperBatch');
-const PaperSet = require('../models/PaperSet');
-const Notification = require('../models/Notification');
-const NotificationPreference = require('../models/NotificationPreference');
-const NotificationSchedule = require('../models/NotificationSchedule');
-const EmailLog = require('../models/EmailLog');
 const AuditLog = require('../models/AuditLog');
 const SystemSetting = require('../models/SystemSetting');
 const { AppError, asyncHandler } = require('../middleware/errorHandler');
 const { logAudit } = require('../utils/auditLogger');
 const { notifyUser } = require('../services/notificationService');
 const { escapeRegex } = require('../middleware/security');
-const { safeUnlink } = require('../middleware/upload');
 const { validateEmail, validateStrongPassword } = require('../utils/validators');
 const { createDatabaseBackup, listDatabaseBackups, restoreDatabaseBackup } = require('../utils/backupService');
 
@@ -165,55 +148,17 @@ const createDepartment = asyncHandler(async (req, res) => {
 
 const updateDepartment = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const { name, code, description, headName, contactEmail, contactPhone, accountName, accountEmail } = req.body;
+  const { name, code, description, headName, contactEmail, contactPhone } = req.body;
 
   const department = await Department.findById(id);
   if (!department) throw new AppError('Department not found.', 404);
 
-  const nextName = name !== undefined ? String(name).trim() : department.name;
-  const nextCode = code !== undefined ? String(code).toUpperCase().trim() : department.code;
-
-  if (!nextName || !nextCode) {
-    throw new AppError('Department name and code are required.', 400);
-  }
-
-  const duplicateDept = await Department.findOne({
-    _id: { $ne: department._id },
-    $or: [{ code: nextCode }, { name: { $regex: `^${escapeRegex(nextName)}$`, $options: 'i' } }],
-  });
-  if (duplicateDept) {
-    throw new AppError('Another department with this name or code already exists.', 409);
-  }
-
-  department.name = nextName;
-  department.code = nextCode;
-  if (description !== undefined) department.description = String(description).trim();
-  if (headName !== undefined) department.headName = String(headName).trim();
-  if (contactEmail !== undefined) {
-    department.contactEmail = String(contactEmail).trim()
-      ? validateEmail(contactEmail, 'contact email')
-      : '';
-  }
-  if (contactPhone !== undefined) department.contactPhone = String(contactPhone).trim();
-
-  const deptUser = await User.findOne({ departmentId: department._id, role: 'department' }).select('+tokenVersion');
-  if (deptUser && (accountName !== undefined || accountEmail !== undefined)) {
-    if (accountName !== undefined && String(accountName).trim()) {
-      deptUser.name = String(accountName).trim();
-    }
-    if (accountEmail !== undefined && String(accountEmail).trim()) {
-      const normalizedAccountEmail = validateEmail(accountEmail, 'department account email');
-      if (normalizedAccountEmail !== deptUser.email) {
-        const emailTaken = await User.findOne({ email: normalizedAccountEmail, _id: { $ne: deptUser._id } });
-        if (emailTaken) {
-          throw new AppError('Department login email is already registered to another user.', 409);
-        }
-        deptUser.email = normalizedAccountEmail;
-        deptUser.tokenVersion = (deptUser.tokenVersion || 0) + 1;
-      }
-    }
-    await deptUser.save();
-  }
+  if (name) department.name = name.trim();
+  if (code) department.code = code.toUpperCase().trim();
+  if (description !== undefined) department.description = description;
+  if (headName !== undefined) department.headName = headName;
+  if (contactEmail !== undefined) department.contactEmail = contactEmail;
+  if (contactPhone !== undefined) department.contactPhone = contactPhone;
 
   await department.save();
 
@@ -244,87 +189,11 @@ const updateDepartment = asyncHandler(async (req, res) => {
     action: 'DEPARTMENT_UPDATED',
     recordType: 'Department',
     recordId: department._id,
-    details: { name: department.name, code: department.code, accountEmail: deptUser?.email || null },
+    details: { name: department.name, code: department.code },
     req,
   });
 
-  res.json({
-    success: true,
-    message: 'Department updated successfully.',
-    department,
-    departmentAccount: deptUser ? { id: deptUser._id, name: deptUser.name, email: deptUser.email } : null,
-  });
-});
-
-const deleteDepartment = asyncHandler(async (req, res) => {
-  const { id } = req.params;
-  const department = await Department.findById(id);
-  if (!department) throw new AppError('Department not found.', 404);
-
-  const [sets, uploads, templates, deptUserIds] = await Promise.all([
-    PaperSet.find({ departmentId: id }).select('pdfPath').lean(),
-    QuestionBankUpload.find({ departmentId: id }).select('fileName').lean(),
-    QuestionBankTemplate.find({ departmentId: id }).select('filePath').lean(),
-    User.find({ departmentId: id }).distinct('_id'),
-  ]);
-
-  for (const s of sets) {
-    if (s.pdfPath) safeUnlink(s.pdfPath);
-  }
-  const uploadDir = path.join(__dirname, '..', 'uploads', 'question-banks');
-  for (const u of uploads) {
-    if (u.fileName) safeUnlink(path.join(uploadDir, u.fileName));
-  }
-  for (const t of templates) {
-    if (t.filePath) safeUnlink(t.filePath);
-  }
-
-  await Promise.all([
-    PaperSet.deleteMany({ departmentId: id }),
-    PaperBatch.deleteMany({ departmentId: id }),
-    PaperPatternAssignment.deleteMany({ departmentId: id }),
-    PaperPatternVersion.deleteMany({ departmentId: id }),
-    PaperPattern.deleteMany({ departmentId: id }),
-    Question.deleteMany({ departmentId: id }),
-    QuestionImportError.deleteMany({ departmentId: id }),
-    QuestionBankUpload.deleteMany({ departmentId: id }),
-    QuestionBankTemplate.deleteMany({ departmentId: id }),
-    Syllabus.deleteMany({ departmentId: id }),
-    TeacherSubjectAssignment.deleteMany({ departmentId: id }),
-    TeacherQualification.deleteMany({ departmentId: id }),
-    TeacherApproval.deleteMany({ departmentId: id }),
-    Notification.deleteMany({
-      $or: [
-        { departmentId: id },
-        ...(deptUserIds.length ? [{ recipientId: { $in: deptUserIds } }, { senderId: { $in: deptUserIds } }] : []),
-      ],
-    }),
-    NotificationSchedule.deleteMany({
-      $or: [
-        { departmentId: id },
-        ...(deptUserIds.length ? [{ createdBy: { $in: deptUserIds } }] : []),
-      ],
-    }),
-    deptUserIds.length ? NotificationPreference.deleteMany({ userId: { $in: deptUserIds } }) : Promise.resolve(),
-    EmailLog.deleteMany({ departmentId: id }),
-    Subject.deleteMany({ departmentId: id }),
-    User.deleteMany({ departmentId: id }),
-    Department.deleteOne({ _id: id }),
-  ]);
-
-  await logAudit({
-    user: req.user,
-    action: 'DEPARTMENT_DELETED',
-    recordType: 'Department',
-    recordId: department._id,
-    details: { name: department.name, code: department.code, removedUsers: deptUserIds.length },
-    req,
-  });
-
-  res.json({
-    success: true,
-    message: `Department "${department.name} (${department.code})" and all associated records deleted permanently.`,
-  });
+  res.json({ success: true, message: 'Department updated.', department });
 });
 
 const toggleDepartmentStatus = asyncHandler(async (req, res) => {
@@ -487,7 +356,6 @@ module.exports = {
   getDepartments,
   createDepartment,
   updateDepartment,
-  deleteDepartment,
   toggleDepartmentStatus,
   resetDepartmentAccess,
   getGlobalSettings,

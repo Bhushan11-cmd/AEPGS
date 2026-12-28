@@ -1,14 +1,10 @@
-const mongoose = require('mongoose');
 const Syllabus = require('../models/Syllabus');
 const Subject = require('../models/Subject');
-const PaperPattern = require('../models/PaperPattern');
-const PaperBatch = require('../models/PaperBatch');
 const TeacherSubjectAssignment = require('../models/TeacherSubjectAssignment');
 const { AppError, asyncHandler } = require('../middleware/errorHandler');
 const { logAudit } = require('../utils/auditLogger');
 const { notifyUser } = require('../services/notificationService');
 const { getSystemConfig } = require('../utils/configService');
-const { safeUnlink } = require('../middleware/upload');
 
 const ACTIVE_STATUSES = ['active', 'approved'];
 const ALL_STATUSES = ['draft', 'pending_approval', 'active', 'approved', 'archived'];
@@ -189,18 +185,7 @@ const updateSyllabus = asyncHandler(async (req, res) => {
   const existing = await Syllabus.findOne({ _id: id, departmentId: deptId }).populate('subjectId', 'name code courseProgram semester');
   if (!existing) throw new AppError('Syllabus not found.', 404);
 
-  const {
-    title,
-    version,
-    academicYear,
-    courseProgram,
-    semester,
-    effectiveDate,
-    units,
-    status,
-    newVersion,
-    createNewVersion,
-  } = req.body;
+  const { title, academicYear, courseProgram, semester, effectiveDate, units, status, newVersion } = req.body;
 
   let parsedUnits = units;
   if (typeof units === 'string') {
@@ -212,10 +197,8 @@ const updateSyllabus = asyncHandler(async (req, res) => {
   }
   const normalizedUnits = parsedUnits !== undefined ? normalizeUnits(parsedUnits) : existing.units;
 
-  const wantsNewVersion = createNewVersion === true || createNewVersion === 'true';
-
-  // Create a new version when explicitly requested (or preserve legacy behavior only if createNewVersion is true)
-  if (wantsNewVersion && (ACTIVE_STATUSES.includes(existing.status) || existing.status === 'archived')) {
+  // Never overwrite an already published (active/approved) or archived syllabus; create a new version instead
+  if (ACTIVE_STATUSES.includes(existing.status) || existing.status === 'archived') {
     let nextVer = String(newVersion || bumpVersionString(existing.version)).trim();
     while (await Syllabus.exists({ departmentId: deptId, subjectId: existing.subjectId._id, version: nextVer })) {
       nextVer = bumpVersionString(nextVer);
@@ -272,20 +255,7 @@ const updateSyllabus = asyncHandler(async (req, res) => {
     });
   }
 
-  // Edit syllabus in place
-  if (version && String(version).trim() !== existing.version) {
-    const nextVer = String(version).trim();
-    const dup = await Syllabus.exists({
-      departmentId: deptId,
-      subjectId: existing.subjectId._id,
-      version: nextVer,
-      _id: { $ne: existing._id },
-    });
-    if (dup) {
-      throw new AppError(`Syllabus version "v${nextVer}" already exists for ${existing.subjectId.code}.`, 409);
-    }
-    existing.version = nextVer;
-  }
+  // Draft or Pending Approval can be edited in place
   if (title) existing.title = String(title).trim();
   if (academicYear) existing.academicYear = academicYear;
   if (courseProgram !== undefined) existing.courseProgram = courseProgram;
@@ -300,7 +270,7 @@ const updateSyllabus = asyncHandler(async (req, res) => {
         { status: 'archived', isActive: false }
       );
       existing.approvedBy = req.user._id;
-      existing.publishedAt = existing.publishedAt || new Date();
+      existing.publishedAt = new Date();
     }
     existing.status = status;
     existing.isActive = isPublishing;
@@ -325,7 +295,7 @@ const updateSyllabus = asyncHandler(async (req, res) => {
     req,
   });
 
-  res.json({ success: true, message: `Syllabus v${existing.version} updated.`, syllabus: existing });
+  res.json({ success: true, message: 'Syllabus draft updated.', syllabus: existing });
 });
 
 const publishSyllabus = asyncHandler(async (req, res) => {
@@ -377,118 +347,6 @@ const archiveSyllabus = asyncHandler(async (req, res) => {
   });
 
   res.json({ success: true, message: `Syllabus v${syllabus.version} archived.`, syllabus });
-});
-
-const findInUseSyllabusIds = async (departmentId, syllabusIds) => {
-  const [patternIds, batchIds] = await Promise.all([
-    PaperPattern.distinct('syllabusId', { departmentId, syllabusId: { $in: syllabusIds } }),
-    PaperBatch.distinct('syllabusId', { departmentId, syllabusId: { $in: syllabusIds } }),
-  ]);
-  return new Set([...patternIds, ...batchIds].map((id) => String(id)));
-};
-
-const deleteSyllabus = asyncHandler(async (req, res) => {
-  const { id } = req.params;
-  if (!mongoose.Types.ObjectId.isValid(id)) {
-    throw new AppError('Invalid syllabus ID.', 400);
-  }
-  const syllabus = await Syllabus.findOne({ _id: id, departmentId: req.user.departmentId });
-  if (!syllabus) throw new AppError('Syllabus not found.', 404);
-
-  const inUseSet = await findInUseSyllabusIds(req.user.departmentId, [syllabus._id]);
-  if (inUseSet.has(String(syllabus._id))) {
-    throw new AppError(
-      'Cannot delete this syllabus because it is referenced by paper patterns or generated exam papers. Archive it instead.',
-      400
-    );
-  }
-
-  await Syllabus.deleteOne({ _id: syllabus._id, departmentId: req.user.departmentId });
-  if (syllabus.documentPath) safeUnlink(syllabus.documentPath);
-
-  await logAudit({
-    user: req.user,
-    action: 'SYLLABUS_DELETED',
-    recordType: 'Syllabus',
-    recordId: syllabus._id,
-    details: { version: syllabus.version, title: syllabus.title },
-    req,
-  });
-
-  res.json({ success: true, message: `Syllabus v${syllabus.version} deleted.` });
-});
-
-const bulkDeleteSyllabi = asyncHandler(async (req, res) => {
-  const { syllabusIds } = req.body;
-  if (!Array.isArray(syllabusIds) || syllabusIds.length === 0) {
-    throw new AppError('Select at least one syllabus version to delete.', 400);
-  }
-
-  const uniqueIds = [...new Set(syllabusIds.map((id) => String(id).trim()).filter(Boolean))];
-  const invalidIds = uniqueIds.filter((id) => !mongoose.Types.ObjectId.isValid(id));
-  if (invalidIds.length > 0) {
-    throw new AppError('One or more syllabus IDs are invalid.', 400);
-  }
-
-  const syllabi = await Syllabus.find({
-    _id: { $in: uniqueIds },
-    departmentId: req.user.departmentId,
-  })
-    .select('_id version title documentPath')
-    .lean();
-
-  if (syllabi.length === 0) {
-    throw new AppError('No matching syllabus versions found.', 404);
-  }
-
-  const inUseSet = await findInUseSyllabusIds(
-    req.user.departmentId,
-    syllabi.map((s) => s._id)
-  );
-
-  const deletable = syllabi.filter((s) => !inUseSet.has(String(s._id)));
-  const skippedCount = syllabi.length - deletable.length;
-
-  if (deletable.length === 0) {
-    throw new AppError(
-      'Selected syllabus version(s) cannot be deleted because they are referenced by paper patterns or generated exam papers. Archive them instead.',
-      400
-    );
-  }
-
-  const deletableIds = deletable.map((s) => s._id);
-  const result = await Syllabus.deleteMany({
-    _id: { $in: deletableIds },
-    departmentId: req.user.departmentId,
-  });
-
-  for (const s of deletable) {
-    if (s.documentPath) safeUnlink(s.documentPath);
-  }
-
-  const deletedCount = result.deletedCount || 0;
-
-  await logAudit({
-    user: req.user,
-    action: 'SYLLABI_BULK_DELETED',
-    recordType: 'Syllabus',
-    details: {
-      deletedCount,
-      skippedCount,
-      versions: deletable.map((s) => s.version),
-    },
-    req,
-  });
-
-  res.json({
-    success: true,
-    deletedCount,
-    skippedCount,
-    message:
-      skippedCount > 0
-        ? `Deleted ${deletedCount} syllabus version(s). ${skippedCount} skipped because they are used by paper patterns or generated papers.`
-        : `${deletedCount} syllabus version(s) deleted.`,
-  });
 });
 
 const compareSyllabi = asyncHandler(async (req, res) => {
@@ -555,6 +413,91 @@ const compareSyllabi = asyncHandler(async (req, res) => {
   });
 });
 
+const deleteSyllabus = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const PaperBatch = require('../models/PaperBatch');
+  const PaperPattern = require('../models/PaperPattern');
+
+  const filter = { _id: id };
+  if (req.user.role !== 'admin') filter.departmentId = req.user.departmentId;
+
+  const syllabus = await Syllabus.findOne(filter).populate('subjectId', 'name code');
+  if (!syllabus) throw new AppError('Syllabus not found.', 404);
+
+  const [paperCount, patternCount] = await Promise.all([
+    PaperBatch.countDocuments({ syllabusId: syllabus._id }),
+    PaperPattern.countDocuments({ syllabusId: syllabus._id }),
+  ]);
+
+  if (paperCount > 0 || patternCount > 0) {
+    throw new AppError(
+      `Cannot delete syllabus v${syllabus.version}: it is referenced by ${paperCount} paper batch(es) and ${patternCount} paper pattern(s). Please archive it instead.`,
+      400
+    );
+  }
+
+  await Syllabus.deleteOne({ _id: syllabus._id });
+
+  await logAudit({
+    user: req.user,
+    action: 'SYLLABUS_DELETED',
+    recordType: 'Syllabus',
+    recordId: syllabus._id,
+    details: { subject: syllabus.subjectId?.code || '', version: syllabus.version, status: syllabus.status },
+    req,
+  });
+
+  res.json({
+    success: true,
+    message: `Syllabus v${syllabus.version} (${syllabus.subjectId?.name || syllabus.title}) deleted.`,
+  });
+});
+
+const clearDraftSyllabi = asyncHandler(async (req, res) => {
+  const PaperBatch = require('../models/PaperBatch');
+  const PaperPattern = require('../models/PaperPattern');
+
+  const filter = { status: 'draft' };
+  if (req.user.role !== 'admin') filter.departmentId = req.user.departmentId;
+
+  const drafts = await Syllabus.find(filter).select('_id').lean();
+  const ids = drafts.map((d) => d._id);
+  if (ids.length === 0) {
+    return res.json({ success: true, deletedCount: 0, message: 'No draft syllabi to clear.' });
+  }
+
+  const [usedInPapers, usedInPatterns] = await Promise.all([
+    PaperBatch.distinct('syllabusId', { syllabusId: { $in: ids } }),
+    PaperPattern.distinct('syllabusId', { syllabusId: { $in: ids } }),
+  ]);
+  const protectedIds = new Set([...usedInPapers, ...usedInPatterns].map(String));
+  const deletableIds = ids.filter((id) => !protectedIds.has(String(id)));
+
+  if (deletableIds.length === 0) {
+    return res.json({
+      success: true,
+      deletedCount: 0,
+      message: 'All draft syllabi are referenced by patterns/papers and were preserved.',
+    });
+  }
+
+  const result = await Syllabus.deleteMany({ _id: { $in: deletableIds } });
+
+  await logAudit({
+    user: req.user,
+    action: 'SYLLABUS_DRAFTS_CLEARED',
+    recordType: 'Syllabus',
+    details: { deletedCount: result.deletedCount },
+    req,
+  });
+
+  res.json({
+    success: true,
+    deletedCount: result.deletedCount,
+    message: `Cleared ${result.deletedCount} draft syllabus record(s).`,
+  });
+});
+
 module.exports = {
   getSyllabi,
   createSyllabus,
@@ -562,6 +505,6 @@ module.exports = {
   publishSyllabus,
   archiveSyllabus,
   deleteSyllabus,
-  bulkDeleteSyllabi,
+  clearDraftSyllabi,
   compareSyllabi,
 };

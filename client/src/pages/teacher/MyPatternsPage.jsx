@@ -155,6 +155,43 @@ export default function MyPatternsPage() {
                     ))}
                   </div>
                 )}
+
+                {/* Department-Approved Unit-wise & Topic-wise Weightage */}
+                {p.weightageConfig?.enabled && p.unitDistribution?.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-800 mb-2">
+                      Unit-wise Weightage ({p.weightageConfig.mode === 'marks' ? 'Marks Mode' : 'Percentage Mode'})
+                    </h4>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left border border-indigo-100 rounded-lg overflow-hidden">
+                        <thead className="bg-indigo-50/70 uppercase text-indigo-900">
+                          <tr>
+                            <th className="px-3 py-2">Unit</th>
+                            <th className="px-3 py-2">Weightage (%)</th>
+                            <th className="px-3 py-2">Target Marks</th>
+                            <th className="px-3 py-2">Topic-wise Weightage</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {p.unitDistribution.map((u) => (
+                            <tr key={u.unitNumber}>
+                              <td className="px-3 py-2 font-semibold text-slate-900">
+                                Unit {u.unitNumber}{u.unitTitle ? `: ${u.unitTitle}` : ''}
+                              </td>
+                              <td className="px-3 py-2">{u.percentage}%</td>
+                              <td className="px-3 py-2 font-bold text-blue-900">{u.targetMarks}m</td>
+                              <td className="px-3 py-2 text-slate-600">
+                                {u.topics?.length > 0
+                                  ? u.topics.map((t) => `${t.topic} (${t.percentage}% / ${t.targetMarks}m)`).join(', ')
+                                  : 'Balanced across unit topics'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}

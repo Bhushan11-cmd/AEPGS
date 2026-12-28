@@ -9,6 +9,9 @@ const TeacherSubjectAssignment = require('../models/TeacherSubjectAssignment');
 const { AppError, asyncHandler } = require('../middleware/errorHandler');
 const { logAudit } = require('../utils/auditLogger');
 const { notifyUser } = require('../services/notificationService');
+const { normalizeAndValidateWeightage } = require('../services/weightageService');
+const { detectPaperPatternFromPdf } = require('../services/patternExtractorService');
+const fs = require('fs');
 
 const validatePatternTotals = (sections, declaredTotalMarks) => {
   if (!Array.isArray(sections) || sections.length === 0) {
@@ -19,10 +22,6 @@ const validatePatternTotals = (sections, declaredTotalMarks) => {
     const qName = String(sec.sectionName || '').trim();
     if (!qName) {
       throw new AppError('Question Name is required for every question group.', 400);
-    }
-    const qType = String(sec.questionType || '').trim();
-    if (!qType) {
-      throw new AppError(`Question ${qName}: Question Type is required.`, 400);
     }
     const numQ = Number(sec.numQuestions);
     const compQ = Number(sec.compulsoryCount || numQ);
@@ -74,7 +73,7 @@ const validatePatternTotals = (sections, declaredTotalMarks) => {
     }
 
     if (adv.negativeMarking?.enabled) {
-      if (!['MCQ', 'Any'].includes(qType)) {
+      if (!['MCQ', 'Any'].includes(sec.questionType)) {
         throw new AppError(`Question ${qName}: negative marking is only supported for MCQ or Any objective question types.`, 400);
       }
       const neg = Number(adv.negativeMarking.marksPerWrong || 0);
@@ -93,7 +92,6 @@ const validatePatternTotals = (sections, declaredTotalMarks) => {
     return {
       ...sec,
       sectionName: qName,
-      questionType: qType,
       title: String(sec.title || '').trim(),
       selectionType,
       numQuestions: numQ,
@@ -197,6 +195,8 @@ const saveVersionSnapshot = async (pattern, actorId, changeNote = '') => {
     totalMarks: pattern.totalMarks,
     durationMinutes: pattern.durationMinutes,
     sections: pattern.sections,
+    unitDistribution: pattern.unitDistribution || [],
+    weightageConfig: pattern.weightageConfig || { enabled: false, mode: 'percentage', allowDeviation: false, maxDeviationMarks: 0 },
     changeNote,
     createdBy: actorId,
     publishedAt: new Date(),
@@ -404,6 +404,7 @@ const createPattern = asyncHandler(async (req, res) => {
     instructions,
     sections,
     unitDistribution,
+    weightageConfig,
     difficultyDistribution,
     preventRepeatAcrossSets,
     status,
@@ -430,6 +431,12 @@ const createPattern = asyncHandler(async (req, res) => {
   if (!syllabus) throw new AppError('Syllabus not found for the selected subject.', 404);
 
   const normalizedSections = validatePatternTotals(sections, totalMarks);
+  const { normalizedUnits, normalizedConfig } = normalizeAndValidateWeightage({
+    unitDistribution,
+    weightageConfig,
+    totalMarks,
+    syllabus,
+  });
   const publishNow = isPublished === true || status === 'approved';
 
   const pattern = await PaperPattern.create({
@@ -447,7 +454,8 @@ const createPattern = asyncHandler(async (req, res) => {
     totalMarks: Number(totalMarks),
     instructions: instructions?.length ? instructions : undefined,
     sections: normalizedSections,
-    unitDistribution: unitDistribution || [],
+    unitDistribution: normalizedUnits,
+    weightageConfig: normalizedConfig,
     difficultyDistribution: difficultyDistribution || { Easy: 0, Medium: 0, Hard: 0 },
     preventRepeatAcrossSets: preventRepeatAcrossSets !== false,
     status: publishNow ? 'approved' : 'draft',
@@ -502,6 +510,7 @@ const updatePattern = asyncHandler(async (req, res) => {
     instructions,
     sections,
     unitDistribution,
+    weightageConfig,
     difficultyDistribution,
     preventRepeatAcrossSets,
     status,
@@ -549,7 +558,16 @@ const updatePattern = asyncHandler(async (req, res) => {
     pattern.instructions = instructions;
   }
   pattern.sections = normalizedSections;
-  if (unitDistribution !== undefined) pattern.unitDistribution = unitDistribution;
+  if (unitDistribution !== undefined || weightageConfig !== undefined) {
+    const { normalizedUnits, normalizedConfig } = normalizeAndValidateWeightage({
+      unitDistribution: unitDistribution !== undefined ? unitDistribution : pattern.unitDistribution,
+      weightageConfig: weightageConfig !== undefined ? weightageConfig : pattern.weightageConfig,
+      totalMarks,
+      syllabus,
+    });
+    pattern.unitDistribution = normalizedUnits;
+    pattern.weightageConfig = normalizedConfig;
+  }
   if (difficultyDistribution !== undefined) pattern.difficultyDistribution = difficultyDistribution;
   if (typeof preventRepeatAcrossSets === 'boolean') {
     pattern.preventRepeatAcrossSets = preventRepeatAcrossSets;
@@ -694,6 +712,118 @@ const getPatternReadiness = asyncHandler(async (req, res) => {
   res.json({ success: true, readiness });
 });
 
+/**
+ * POST /api/patterns/ai-detect
+ * Detects official examination pattern from the selected subject's syllabus PDF.
+ * Returns structured preview for the existing Create Paper Pattern form (never auto-saves or auto-publishes).
+ */
+const aiDetectPattern = asyncHandler(async (req, res) => {
+  const { subjectId, syllabusId } = req.body;
+  if (!subjectId) {
+    throw new AppError('Please select a subject first.', 400);
+  }
+  const deptId = req.user.departmentId;
+  const subject = await Subject.findOne({ _id: subjectId, departmentId: deptId }).lean();
+  if (!subject) throw new AppError('Subject not found in your department.', 404);
+
+  let syllabus = null;
+  if (syllabusId) {
+    syllabus = await Syllabus.findOne({ _id: syllabusId, departmentId: deptId, subjectId }).lean();
+  }
+  if (!syllabus) {
+    syllabus = await Syllabus.findOne({ departmentId: deptId, subjectId })
+      .sort({ isActive: -1, updatedAt: -1 })
+      .lean();
+  }
+
+  let pdfPath = syllabus?.documentPath || '';
+  if (!pdfPath || !fs.existsSync(pdfPath)) {
+    const SyllabusImportDraft = require('../models/SyllabusImportDraft');
+    const latestDraft = await SyllabusImportDraft.findOne({ departmentId: deptId })
+      .sort({ createdAt: -1 })
+      .select('filePath')
+      .lean();
+    if (latestDraft?.filePath && fs.existsSync(latestDraft.filePath)) {
+      pdfPath = latestDraft.filePath;
+    }
+  }
+
+  if (!pdfPath || !fs.existsSync(pdfPath)) {
+    return res.json({
+      success: true,
+      found: false,
+      method: 'none',
+      message: 'No official examination pattern was found in the selected syllabus.',
+      warnings: ['No syllabus PDF file is linked to this subject. You can create the pattern manually using the form below.'],
+    });
+  }
+
+  const result = await detectPaperPatternFromPdf({ filePath: pdfPath, subject });
+  const pdfUrl = syllabus?._id ? `/api/syllabi/${syllabus._id}/document` : null;
+
+  res.json({
+    success: true,
+    ...result,
+    syllabusId: syllabus?._id || null,
+    syllabusVersion: syllabus?.version || '',
+    academicYear: syllabus?.academicYear || subject.academicYear || '',
+    semester: syllabus?.semester || subject.semester || '',
+    pdfUrl,
+  });
+});
+
+const updatePatternWeightage = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const deptId = req.user.departmentId;
+  const pattern = await PaperPattern.findOne({ _id: id, departmentId: deptId });
+  if (!pattern) throw new AppError('Pattern not found.', 404);
+
+  const { unitDistribution, weightageConfig } = req.body;
+  const syllabus = await Syllabus.findOne({
+    _id: pattern.syllabusId,
+    departmentId: deptId,
+  }).lean();
+
+  const { normalizedUnits, normalizedConfig } = normalizeAndValidateWeightage({
+    unitDistribution,
+    weightageConfig,
+    totalMarks: pattern.totalMarks,
+    syllabus,
+  });
+
+  const nextVersionNumber = (pattern.versionNumber || 1) + 1;
+  pattern.versionNumber = nextVersionNumber;
+  pattern.version = `${nextVersionNumber}.0`;
+  pattern.unitDistribution = normalizedUnits;
+  pattern.weightageConfig = normalizedConfig;
+  await pattern.save();
+
+  await saveVersionSnapshot(
+    pattern,
+    req.user._id,
+    normalizedConfig.enabled
+      ? `Unit-wise weightage configured (${normalizedUnits.map((u) => `U${u.unitNumber}:${u.percentage}%`).join(', ')})`
+      : 'Unit-wise weightage disabled'
+  );
+
+  await logAudit({
+    user: req.user,
+    action: 'PATTERN_WEIGHTAGE_UPDATED',
+    recordType: 'PaperPattern',
+    recordId: pattern._id,
+    details: { name: pattern.name, version: pattern.version, weightageEnabled: normalizedConfig.enabled },
+    req,
+  });
+
+  res.json({
+    success: true,
+    message: normalizedConfig.enabled
+      ? `Unit-wise weightage saved (v${pattern.version}).`
+      : `Unit-wise weightage disabled (v${pattern.version}).`,
+    pattern,
+  });
+});
+
 const approvePattern = asyncHandler(async (req, res) => {
   req.params.id = req.params.id;
   return publishPattern(req, res);
@@ -763,6 +893,8 @@ module.exports = {
   togglePatternActive,
   getPatternVersions,
   getPatternReadiness,
+  aiDetectPattern,
+  updatePatternWeightage,
   approvePattern,
   archivePattern,
   deletePattern,

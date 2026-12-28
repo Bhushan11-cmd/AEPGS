@@ -7,7 +7,6 @@ import {
   ChevronUp,
   SlidersHorizontal,
   Plus,
-  List,
 } from 'lucide-react';
 
 export const createDefaultAdvancedSettings = () => ({
@@ -31,9 +30,7 @@ export default function QuestionPatternCard({
   onMove,
   onDelete,
 }) {
-  const baseTypeOptions = Array.from(new Set([...(questionTypes || []), 'Descriptive', 'Any']));
-  const [manualTypeMode, setManualTypeMode] = useState(false);
-  const showManualInput = manualTypeMode || !baseTypeOptions.includes(sec.questionType);
+  const typeOptions = Array.from(new Set([...(questionTypes || []), 'Descriptive', 'Any']));
   const [expanded, setExpanded] = useState(true);
   const [advOpen, setAdvOpen] = useState(false);
 
@@ -146,51 +143,17 @@ export default function QuestionPatternCard({
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Question Type</label>
-              {showManualInput ? (
-                <div className="flex items-center gap-1">
-                  <input
-                    type="text"
-                    required
-                    autoFocus={manualTypeMode}
-                    value={sec.questionType || ''}
-                    onChange={(e) => onUpdate(idx, { questionType: e.target.value })}
-                    placeholder="Enter question type"
-                    className="min-w-0 flex-1 px-2 py-1.5 rounded border border-slate-300 bg-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManualTypeMode(false);
-                      onUpdate(idx, { questionType: baseTypeOptions[0] || 'Short Answer' });
-                    }}
-                    title="Choose from preset types"
-                    className="p-1.5 rounded border border-slate-300 bg-white text-slate-600 hover:bg-slate-100 shrink-0"
-                  >
-                    <List className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <select
-                  value={sec.questionType}
-                  onChange={(e) => {
-                    if (e.target.value === '__manual__') {
-                      setManualTypeMode(true);
-                      onUpdate(idx, { questionType: '' });
-                    } else {
-                      setManualTypeMode(false);
-                      onUpdate(idx, { questionType: e.target.value });
-                    }
-                  }}
-                  className="w-full px-2 py-1.5 rounded border border-slate-300 bg-white"
-                >
-                  {baseTypeOptions.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                  <option value="__manual__">+ Add Manually...</option>
-                </select>
-              )}
+              <select
+                value={sec.questionType}
+                onChange={(e) => onUpdate(idx, { questionType: e.target.value })}
+                className="w-full px-2 py-1.5 rounded border border-slate-300 bg-white"
+              >
+                {typeOptions.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Selection Type</label>

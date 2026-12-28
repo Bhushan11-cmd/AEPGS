@@ -10,10 +10,13 @@ import {
   CheckCircle2,
   Clock,
   BookOpen,
+  Sparkles,
 } from 'lucide-react';
 import api from '../../services/api';
 import { useSystemConfig } from '../../hooks/useSystemConfig';
 import { PageHeader, StatusBadge, Modal, LoadingSpinner, EmptyState, AlertBanner } from '../../components/UI';
+import SyllabusAiImportModal from '../../components/SyllabusAiImportModal';
+import SyllabusWeightageMarksPanel from '../../components/SyllabusWeightageMarksPanel';
 
 const createEmptyModule = (num = 1) => ({
   unitNumber: num,
@@ -49,7 +52,6 @@ export default function SyllabusPage() {
   const [filterStatus, setFilterStatus] = useState('');
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [modalMode, setModalMode] = useState('create'); // 'create' | 'edit' | 'new_version'
   const [editingSyllabus, setEditingSyllabus] = useState(null);
   const [form, setForm] = useState(() => createInitialForm());
   const [saving, setSaving] = useState(false);
@@ -64,16 +66,14 @@ export default function SyllabusPage() {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [modalErr, setModalErr] = useState('');
-
-  const [selectedIds, setSelectedIds] = useState([]);
-  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
-  const [bulkDeleting, setBulkDeleting] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [deleting, setDeleting] = useState(false);
+  const [aiImportOpen, setAiImportOpen] = useState(false);
+  const [importDrafts, setImportDrafts] = useState([]);
+  const [activeDraft, setActiveDraft] = useState(null);
+  const [activeTab, setActiveTab] = useState('versions');
 
   const load = useCallback(async () => {
     try {
-      const [sylRes, subRes] = await Promise.all([
+      const [sylRes, subRes, draftRes] = await Promise.all([
         api.get('/syllabi', {
           params: {
             ...(filterSubject ? { subjectId: filterSubject } : {}),
@@ -81,11 +81,12 @@ export default function SyllabusPage() {
           },
         }),
         api.get('/department/subjects'),
+        api.get('/syllabi/ai-import/drafts', { params: { status: 'Draft' } }).catch(() => ({ data: { drafts: [] } })),
       ]);
       setSyllabi(sylRes.data.syllabi || []);
-      setSelectedIds([]);
       const activeSubs = (subRes.data.subjects || []).filter((s) => s.status === 'active');
       setSubjects(activeSubs);
+      setImportDrafts((draftRes.data.drafts || []).filter((d) => (d.subjects || []).length > 0));
     } catch (error) {
       setErr(error.response?.data?.message || 'Failed to load syllabi.');
     } finally {
@@ -98,62 +99,46 @@ export default function SyllabusPage() {
   }, [load]);
 
   const openCreateModal = () => {
-    setModalMode('create');
     setEditingSyllabus(null);
     setModalErr('');
     setForm(createInitialForm(subjects, config));
     setModalOpen(true);
   };
 
-  const mapSyllabusToForm = (s, mode = 'edit') => {
-    const isNewVersion = mode === 'new_version';
+  const openEditOrNewVersionModal = (s) => {
+    setEditingSyllabus(s);
+    setModalErr('');
+    const isPublishedOrArchived = ['active', 'approved', 'archived'].includes(s.status);
     const verParts = String(s.version || '1.0').split('.');
-    const suggestedVer = isNewVersion
+    const suggestedVer = isPublishedOrArchived
       ? `${Number(verParts[0]) || 1}.${(Number(verParts[1]) || 0) + 1}`
-      : s.version || '1.0';
+      : s.version;
 
-    return {
+    setForm({
       subjectId: s.subjectId?._id || s.subjectId || '',
       courseProgram: s.courseProgram || s.subjectId?.courseProgram || 'BCS',
       semester: s.semester || s.subjectId?.semester || '',
       version: suggestedVer,
       newVersion: suggestedVer,
-      title: isNewVersion ? `${s.subjectId?.name || ''} Syllabus v${suggestedVer}` : s.title || '',
+      title: isPublishedOrArchived ? `${s.subjectId?.name || ''} Syllabus v${suggestedVer}` : s.title,
       academicYear: s.academicYear || '2025-26',
       effectiveDate: s.effectiveDate ? String(s.effectiveDate).slice(0, 10) : '',
-      status: isNewVersion ? 'active' : s.status || 'active',
-      units: (s.units || []).length
-        ? s.units.map((u, idx) => ({
-            unitNumber: idx + 1,
-            title: u.title || '',
-            description: u.description || '',
-            hours: u.hours || 0,
-            marksWeightage: u.marksWeightage || 0,
-            topics: (u.topics || []).length
-              ? u.topics.map((t, tIdx) => ({
-                  topicNumber: t.topicNumber || `${idx + 1}.${tIdx + 1}`,
-                  title: t.title || '',
-                  subtopicsText: Array.isArray(t.subtopics) ? t.subtopics.join(', ') : '',
-                }))
-              : [{ topicNumber: `${idx + 1}.1`, title: '', subtopicsText: '' }],
+      status: isPublishedOrArchived ? 'active' : s.status,
+      units: (s.units || []).map((u, idx) => ({
+        unitNumber: idx + 1,
+        title: u.title || '',
+        description: u.description || '',
+        hours: u.hours || 0,
+        marksWeightage: u.marksWeightage || 0,
+        topics: (u.topics || []).length
+          ? u.topics.map((t, tIdx) => ({
+            topicNumber: t.topicNumber || `${idx + 1}.${tIdx + 1}`,
+            title: t.title || '',
+            subtopicsText: Array.isArray(t.subtopics) ? t.subtopics.join(', ') : '',
           }))
-        : [createEmptyModule(1)],
-    };
-  };
-
-  const openEditModal = (s) => {
-    setModalMode('edit');
-    setEditingSyllabus(s);
-    setModalErr('');
-    setForm(mapSyllabusToForm(s, 'edit'));
-    setModalOpen(true);
-  };
-
-  const openNewVersionModal = (s) => {
-    setModalMode('new_version');
-    setEditingSyllabus(s);
-    setModalErr('');
-    setForm(mapSyllabusToForm(s, 'new_version'));
+          : [{ topicNumber: `${idx + 1}.1`, title: '', subtopicsText: '' }],
+      })),
+    });
     setModalOpen(true);
   };
 
@@ -264,10 +249,7 @@ export default function SyllabusPage() {
     setSaving(true);
     try {
       if (editingSyllabus) {
-        const { data } = await api.put(`/syllabi/${editingSyllabus._id}`, {
-          ...payload,
-          createNewVersion: modalMode === 'new_version',
-        });
+        const { data } = await api.put(`/syllabi/${editingSyllabus._id}`, payload);
         setMsg(data.message || 'Syllabus updated.');
       } else {
         const { data } = await api.post('/syllabi', payload);
@@ -304,54 +286,6 @@ export default function SyllabusPage() {
     }
   };
 
-  const toggleSelect = (id) => {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  };
-
-  const allSelected = syllabi.length > 0 && selectedIds.length === syllabi.length;
-  const toggleSelectAll = () => {
-    if (allSelected) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(syllabi.map((s) => s._id));
-    }
-  };
-
-  const confirmSingleDelete = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    setErr('');
-    try {
-      const { data } = await api.delete(`/syllabi/${deleteTarget._id}`);
-      setMsg(data.message || 'Syllabus deleted.');
-      setDeleteTarget(null);
-      await load();
-    } catch (error) {
-      setErr(error.response?.data?.message || 'Failed to delete syllabus.');
-      setDeleteTarget(null);
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  const confirmBulkDelete = async () => {
-    if (selectedIds.length === 0) return;
-    setBulkDeleting(true);
-    setErr('');
-    try {
-      const { data } = await api.post('/syllabi/bulk-delete', { syllabusIds: selectedIds });
-      setMsg(data.message || `${data.deletedCount || selectedIds.length} syllabus version(s) deleted.`);
-      setBulkDeleteOpen(false);
-      setSelectedIds([]);
-      await load();
-    } catch (error) {
-      setErr(error.response?.data?.message || 'Failed to delete selected syllabi.');
-      setBulkDeleteOpen(false);
-    } finally {
-      setBulkDeleting(false);
-    }
-  };
-
   const openCompareModal = () => {
     setCompareResult(null);
     const subId = filterSubject || subjects[0]?._id || '';
@@ -376,6 +310,57 @@ export default function SyllabusPage() {
     }
   };
 
+  const deleteSyllabus = async (s) => {
+    const ok = window.confirm(
+      `Permanently delete syllabus v${s.version} (${s.subjectId?.name || s.title})?\n\nNote: Syllabi referenced by paper patterns or generated papers cannot be deleted and should be archived instead.`
+    );
+    if (!ok) return;
+    setErr('');
+    setMsg('');
+    try {
+      const { data } = await api.delete(`/syllabi/${s._id}`);
+      setMsg(data.message);
+      load();
+    } catch (error) {
+      setErr(error.response?.data?.message || 'Failed to delete syllabus.');
+    }
+  };
+
+  const clearAllDraftSyllabi = async () => {
+    const draftCount = syllabi.filter((s) => s.status === 'draft').length;
+    const ok = window.confirm(
+      `Clear all ${draftCount} draft syllabus version(s)? Unreferenced drafts will be permanently deleted.`
+    );
+    if (!ok) return;
+    setErr('');
+    setMsg('');
+    try {
+      const { data } = await api.delete('/syllabi/clear-drafts');
+      setMsg(data.message);
+      load();
+    } catch (error) {
+      setErr(error.response?.data?.message || 'Failed to clear draft syllabi.');
+    }
+  };
+
+  const clearAiImportDraft = async () => {
+    const latest = importDrafts[0];
+    if (!latest) return;
+    const ok = window.confirm(
+      `Delete AI import draft "${latest.originalFileName}"? Subjects already added to Subject Management will NOT be affected.`
+    );
+    if (!ok) return;
+    setErr('');
+    setMsg('');
+    try {
+      await api.delete(`/syllabi/ai-import/drafts/${latest._id}`);
+      setMsg('AI import draft cleared.');
+      load();
+    } catch (error) {
+      setErr(error.response?.data?.message || 'Failed to clear AI import draft.');
+    }
+  };
+
   const compareVersions = syllabi.filter((s) => (s.subjectId?._id || s.subjectId) === compareSubjectId);
 
   if (loading) return <LoadingSpinner />;
@@ -387,6 +372,40 @@ export default function SyllabusPage() {
         subtitle="Create versioned, module-wise syllabi, publish active versions to teachers, and compare version history"
         actions={
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveDraft(null);
+                setAiImportOpen(true);
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-700 text-white text-sm font-semibold hover:bg-indigo-800"
+            >
+              <Sparkles className="w-4 h-4" /> AI Import from PDF
+            </button>
+            {importDrafts.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const latest = importDrafts[0];
+                    const { data } = await api.get(`/syllabi/ai-import/drafts/${latest._id}`);
+                    setActiveDraft(data.draft);
+                    setAiImportOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-sm font-semibold hover:bg-amber-100"
+                >
+                  Resume Draft ({(importDrafts[0].subjects || []).filter((s) => s.importStatus !== 'imported' && s.importStatus !== 'updated').length})
+                </button>
+                <button
+                  type="button"
+                  onClick={clearAiImportDraft}
+                  title="Clear AI Import Draft"
+                  className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-sm font-semibold hover:bg-rose-100"
+                >
+                  <Trash2 className="w-4 h-4" /> Clear Draft
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={openCompareModal}
@@ -408,66 +427,71 @@ export default function SyllabusPage() {
       <AlertBanner type="error" message={err} onClose={() => setErr('')} />
       <AlertBanner type="success" message={msg} onClose={() => setMsg('')} />
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-5 bg-white p-4 rounded-xl border border-slate-200">
-        <div className="flex flex-wrap items-center gap-3">
-          {syllabi.length > 0 && (
-            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-100">
-              <input
-                type="checkbox"
-                checked={allSelected}
-                onChange={toggleSelectAll}
-                className="w-4 h-4 rounded text-blue-900"
-              />
-              {allSelected ? 'Deselect All' : `Select All (${syllabi.length})`}
-            </label>
-          )}
-          <select
-            value={filterSubject}
-            onChange={(e) => setFilterSubject(e.target.value)}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
-          >
-            <option value="">All Subjects</option>
-            {subjects.map((s) => (
-              <option key={s._id} value={s._id}>
-                {s.code} - {s.name}
-              </option>
-            ))}
-          </select>
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
-          >
-            <option value="">All Statuses</option>
-            <option value="active">Active</option>
-            <option value="approved">Approved</option>
-            <option value="draft">Draft</option>
-            <option value="pending_approval">Pending Approval</option>
-            <option value="archived">Archived</option>
-          </select>
-        </div>
+      {/* Section Tabs inside Existing Syllabus Manager */}
+      <div className="flex flex-wrap gap-2 mb-5 border-b border-slate-200 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('versions')}
+          className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+            activeTab === 'versions'
+              ? 'bg-blue-900 text-white'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          Syllabus Versions
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('weightage_marks')}
+          className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+            activeTab === 'weightage_marks'
+              ? 'bg-blue-900 text-white'
+              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          Syllabus Weightage &amp; Examination Marks
+        </button>
+      </div>
 
-        {selectedIds.length > 0 && (
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-semibold text-blue-900">
-              {selectedIds.length} of {syllabi.length} selected
-            </span>
-            <button
-              type="button"
-              onClick={() => setSelectedIds([])}
-              className="text-xs text-slate-500 hover:text-slate-800 underline"
-            >
-              Clear
-            </button>
-            <button
-              type="button"
-              onClick={() => setBulkDeleteOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> Delete Selected ({selectedIds.length})
-            </button>
-          </div>
+      {activeTab === 'weightage_marks' ? (
+        <SyllabusWeightageMarksPanel />
+      ) : (
+        <>
+
+      {/* Filters */}
+      <div className="flex flex-wrap gap-3 mb-5 bg-white p-4 rounded-xl border border-slate-200">
+        <select
+          value={filterSubject}
+          onChange={(e) => setFilterSubject(e.target.value)}
+          className="px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+        >
+          <option value="">All Subjects</option>
+          {subjects.map((s) => (
+            <option key={s._id} value={s._id}>
+              {s.code} - {s.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={filterStatus}
+          onChange={(e) => setFilterStatus(e.target.value)}
+          className="px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+        >
+          <option value="">All Statuses</option>
+          <option value="active">Active</option>
+          <option value="approved">Approved</option>
+          <option value="draft">Draft</option>
+          <option value="pending_approval">Pending Approval</option>
+          <option value="archived">Archived</option>
+        </select>
+        {syllabi.some((s) => s.status === 'draft') && (
+          <button
+            type="button"
+            onClick={clearAllDraftSyllabi}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> Clear Draft Syllabi ({syllabi.filter((s) => s.status === 'draft').length})
+          </button>
         )}
       </div>
 
@@ -481,62 +505,37 @@ export default function SyllabusPage() {
         <div className="space-y-4">
           {syllabi.map((s) => {
             const isPublished = ['active', 'approved'].includes(s.status);
-            const isSelected = selectedIds.includes(s._id);
             return (
-              <div
-                key={s._id}
-                className={`rounded-xl border p-5 shadow-xs transition-colors ${
-                  isSelected ? 'bg-blue-50/30 border-blue-400 ring-1 ring-blue-400/40' : 'bg-white border-slate-200'
-                }`}
-              >
+              <div key={s._id} className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-3">
-                  <div className="flex items-start gap-3">
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => toggleSelect(s._id)}
-                      title="Select syllabus version"
-                      className="mt-1 w-4 h-4 rounded text-blue-900 cursor-pointer shrink-0"
-                    />
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-bold text-blue-700">{s.subjectId?.code}</span>
-                        <span className="text-xs px-2 py-0.5 rounded bg-slate-100 font-semibold">v{s.version}</span>
-                        <StatusBadge status={s.status} />
-                        {(s.courseProgram || s.semester) && (
-                          <span className="text-xs text-slate-500">
-                            {[s.courseProgram, s.semester].filter(Boolean).join(' • ')}
-                          </span>
-                        )}
-                      </div>
-                      <h3 className="text-base font-bold text-slate-900 mt-1">{s.title}</h3>
-                      <p className="text-xs text-slate-500">
-                        Academic Year: {s.academicYear}
-                        {s.effectiveDate ? ` • Effective: ${String(s.effectiveDate).slice(0, 10)}` : ''} •{' '}
-                        {s.units?.length || 0} Module(s)
-                      </p>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-blue-700">{s.subjectId?.code}</span>
+                      <span className="text-xs px-2 py-0.5 rounded bg-slate-100 font-semibold">v{s.version}</span>
+                      <StatusBadge status={s.status} />
+                      {(s.courseProgram || s.semester) && (
+                        <span className="text-xs text-slate-500">
+                          {[s.courseProgram, s.semester].filter(Boolean).join(' • ')}
+                        </span>
+                      )}
                     </div>
+                    <h3 className="text-base font-bold text-slate-900 mt-1">{s.title}</h3>
+                    <p className="text-xs text-slate-500">
+                      Academic Year: {s.academicYear}
+                      {s.effectiveDate ? ` • Effective: ${String(s.effectiveDate).slice(0, 10)}` : ''} •{' '}
+                      {s.units?.length || 0} Module(s)
+                    </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => openEditModal(s)}
+                      onClick={() => openEditOrNewVersionModal(s)}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
-                      Edit
+                      {isPublished || s.status === 'archived' ? 'New Version' : 'Edit Draft'}
                     </button>
-                    {(isPublished || s.status === 'archived') && (
-                      <button
-                        type="button"
-                        onClick={() => openNewVersionModal(s)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        New Version
-                      </button>
-                    )}
                     {!isPublished && s.status !== 'archived' && (
                       <button
                         type="button"
@@ -557,7 +556,7 @@ export default function SyllabusPage() {
                     )}
                     <button
                       type="button"
-                      onClick={() => setDeleteTarget(s)}
+                      onClick={() => deleteSyllabus(s)}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                       title="Delete Syllabus Version"
                     >
@@ -602,10 +601,10 @@ export default function SyllabusPage() {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={
-          modalMode === 'new_version' && editingSyllabus
-            ? `Create New Version from v${editingSyllabus.version}`
-            : modalMode === 'edit' && editingSyllabus
-            ? `Edit Syllabus v${editingSyllabus.version}`
+          editingSyllabus
+            ? ['active', 'approved', 'archived'].includes(editingSyllabus.status)
+              ? `Create New Version from v${editingSyllabus.version}`
+              : `Edit Draft Syllabus v${editingSyllabus.version}`
             : 'Create Syllabus Version'
         }
         maxWidth="max-w-4xl"
@@ -613,10 +612,10 @@ export default function SyllabusPage() {
         <form onSubmit={handleSave} className="space-y-4">
           <AlertBanner type="error" message={modalErr} onClose={() => setModalErr('')} />
 
-          {modalMode === 'new_version' && editingSyllabus && (
+          {editingSyllabus && ['active', 'approved', 'archived'].includes(editingSyllabus.status) && (
             <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900">
-              Saving this form will create a <strong>new version</strong> and preserve v{editingSyllabus.version} in
-              version history.
+              Published and archived syllabi are immutable. Saving this form will create a <strong>new version</strong>{' '}
+              and preserve v{editingSyllabus.version} in version history.
             </div>
           )}
 
@@ -708,7 +707,6 @@ export default function SyllabusPage() {
                 <option value="active">Active (Publish)</option>
                 <option value="draft">Draft</option>
                 <option value="pending_approval">Pending Approval</option>
-                {modalMode === 'edit' && <option value="archived">Archived</option>}
               </select>
             </div>
           </div>
@@ -890,13 +888,7 @@ export default function SyllabusPage() {
               disabled={saving}
               className="px-5 py-2 rounded-lg bg-blue-900 text-white text-sm font-semibold hover:bg-blue-800 disabled:opacity-60"
             >
-              {saving
-                ? 'Saving...'
-                : modalMode === 'edit'
-                ? 'Save Changes'
-                : modalMode === 'new_version'
-                ? 'Create New Version'
-                : 'Save Syllabus'}
+              {saving ? 'Saving...' : 'Save Syllabus'}
             </button>
           </div>
         </form>
@@ -1023,89 +1015,20 @@ export default function SyllabusPage() {
         </div>
       </Modal>
 
-      {/* Single Delete Syllabus Confirmation Modal */}
-      <Modal
-        open={!!deleteTarget}
-        onClose={() => !deleting && setDeleteTarget(null)}
-        title="Confirm Syllabus Deletion"
-        maxWidth="max-w-md"
-      >
-        {deleteTarget && (
-          <div className="space-y-4 text-sm">
-            <p className="text-slate-700">
-              Are you sure you want to delete <strong>{deleteTarget.title}</strong> (v{deleteTarget.version})? This
-              action cannot be undone.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={() => setDeleteTarget(null)}
-                className="px-4 py-2 rounded-lg border border-slate-300 text-sm disabled:opacity-60"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={confirmSingleDelete}
-                className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-60"
-              >
-                {deleting ? 'Deleting...' : 'Delete Syllabus'}
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      {/* Bulk Delete Syllabi Confirmation Modal */}
-      <Modal
-        open={bulkDeleteOpen}
-        onClose={() => !bulkDeleting && setBulkDeleteOpen(false)}
-        title="Confirm Bulk Syllabus Deletion"
-        maxWidth="max-w-md"
-      >
-        <div className="space-y-4 text-sm">
-          <p className="text-slate-700">
-            Are you sure you want to delete <strong>{selectedIds.length}</strong> selected syllabus version
-            {selectedIds.length === 1 ? '' : 's'}? Versions referenced by paper patterns or generated papers will be
-            skipped safely.
-          </p>
-          <div className="flex flex-wrap gap-1.5 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-            {syllabi
-              .filter((s) => selectedIds.includes(s._id))
-              .slice(0, 8)
-              .map((s) => (
-                <span key={s._id} className="px-2 py-0.5 rounded bg-white border border-slate-200 font-semibold text-slate-700">
-                  {s.subjectId?.code ? `${s.subjectId.code} ` : ''}v{s.version}
-                </span>
-              ))}
-            {selectedIds.length > 8 && (
-              <span className="px-2 py-0.5 text-slate-500">+{selectedIds.length - 8} more</span>
-            )}
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              disabled={bulkDeleting}
-              onClick={() => setBulkDeleteOpen(false)}
-              className="px-4 py-2 rounded-lg border border-slate-300 text-sm disabled:opacity-60"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={bulkDeleting}
-              onClick={confirmBulkDelete}
-              className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-60"
-            >
-              {bulkDeleting
-                ? 'Deleting...'
-                : `Delete ${selectedIds.length} Syllabus${selectedIds.length === 1 ? '' : ' Versions'}`}
-            </button>
-          </div>
-        </div>
-      </Modal>
+      <SyllabusAiImportModal
+        key={activeDraft?._id || 'new-import'}
+        open={aiImportOpen}
+        initialDraft={activeDraft}
+        onClose={() => {
+          setAiImportOpen(false);
+          setActiveDraft(null);
+        }}
+        onImported={load}
+        defaultAcademicYear={config.academicYear || '2025-26'}
+        defaultCourseName={config.defaultCourseProgram || ''}
+      />
+        </>
+      )}
     </div>
   );
 }

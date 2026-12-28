@@ -18,7 +18,6 @@ router.get('/dashboard', adminCtrl.getDashboardStats);
 router.get('/departments', adminCtrl.getDepartments);
 router.post('/departments', adminCtrl.createDepartment);
 router.put('/departments/:id', adminCtrl.updateDepartment);
-router.delete('/departments/:id', adminCtrl.deleteDepartment);
 router.patch('/departments/:id/toggle-status', adminCtrl.toggleDepartmentStatus);
 router.post('/departments/:id/reset-access', adminCtrl.resetDepartmentAccess);
 router.get('/settings', adminCtrl.getGlobalSettings);

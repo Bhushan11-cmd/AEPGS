@@ -14,6 +14,8 @@ const paperPatternVersionSchema = new mongoose.Schema(
     totalMarks: { type: Number, required: true },
     durationMinutes: { type: Number, required: true },
     sections: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    unitDistribution: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    weightageConfig: { type: mongoose.Schema.Types.Mixed, default: null },
     changeNote: { type: String, default: '' },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     publishedAt: { type: Date, default: Date.now },

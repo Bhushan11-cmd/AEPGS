@@ -9,12 +9,17 @@ import {
   History,
   Power,
   Send,
+  Scale,
+  Sparkles,
+  CheckCircle2,
+  X,
 } from 'lucide-react';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useSystemConfig } from '../../hooks/useSystemConfig';
 import { PageHeader, StatusBadge, Modal, LoadingSpinner, AlertBanner } from '../../components/UI';
 import QuestionPatternCard, { createDefaultAdvancedSettings } from '../../components/QuestionPatternCard';
+import WeightageConfigEditor, { createDefaultWeightageConfig } from '../../components/WeightageConfigEditor';
 
 const DEFAULT_SECTIONS = [
   {
@@ -73,6 +78,14 @@ export default function PatternsPage() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [versionsModal, setVersionsModal] = useState(null);
   const [versionsList, setVersionsList] = useState([]);
+  const [weightageModal, setWeightageModal] = useState(null);
+  const [quickWeightageCfg, setQuickWeightageCfg] = useState(createDefaultWeightageConfig());
+  const [quickWeightageUnits, setQuickWeightageUnits] = useState([]);
+  const [quickWeightageErr, setQuickWeightageErr] = useState('');
+  const [savingWeightage, setSavingWeightage] = useState(false);
+
+  const [aiDetecting, setAiDetecting] = useState(false);
+  const [aiResult, setAiResult] = useState(null);
 
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -91,6 +104,8 @@ export default function PatternsPage() {
     status: 'approved',
     isPublished: true,
     sections: DEFAULT_SECTIONS,
+    weightageConfig: createDefaultWeightageConfig(),
+    unitDistribution: [],
   });
 
   const load = async () => {
@@ -136,6 +151,11 @@ export default function PatternsPage() {
     preventRepeatAcrossSets: p.preventRepeatAcrossSets !== false,
     status: p.status || 'approved',
     isPublished: p.isPublished !== undefined ? p.isPublished : p.status === 'approved',
+    weightageConfig: {
+      ...createDefaultWeightageConfig(),
+      ...(p.weightageConfig || {}),
+    },
+    unitDistribution: Array.isArray(p.unitDistribution) ? p.unitDistribution : [],
     sections: (p.sections || []).map((s) => ({
       sectionName: s.sectionName || 'A',
       title: s.title || '',
@@ -172,6 +192,8 @@ export default function PatternsPage() {
       status: 'approved',
       isPublished: true,
       sections: DEFAULT_SECTIONS.map((s) => ({ ...s })),
+      weightageConfig: createDefaultWeightageConfig(),
+      unitDistribution: [],
     });
     setModalOpen(true);
   };
@@ -259,10 +281,6 @@ export default function PatternsPage() {
         setModalErr(`Question ${i + 1}: Question Name must not be empty.`);
         return;
       }
-      if (!String(sec.questionType || '').trim()) {
-        setModalErr(`Question ${qName}: Question Type must not be empty.`);
-        return;
-      }
       if (Number(sec.numQuestions) < 1 || Number(sec.compulsoryCount) < 1) {
         setModalErr(`Question ${qName}: question counts must be at least 1.`);
         return;
@@ -303,6 +321,25 @@ export default function PatternsPage() {
         `Declared Total Marks (${form.totalMarks}) must match Calculated Paper Total (${computedTotal}).`
       );
       return;
+    }
+
+    if (form.weightageConfig?.enabled) {
+      const units = form.unitDistribution || [];
+      if (units.length === 0) {
+        setModalErr('Please configure at least one unit weightage row or disable Unit-wise Weightage.');
+        return;
+      }
+      const mode = form.weightageConfig.mode === 'marks' ? 'marks' : 'percentage';
+      const pctSum = Math.round(units.reduce((s, u) => s + Number(u.percentage || 0), 0) * 100) / 100;
+      const marksSum = Math.round(units.reduce((s, u) => s + Number(u.targetMarks || 0), 0) * 100) / 100;
+      if (mode === 'marks' && Math.abs(marksSum - Number(form.totalMarks)) > 0.05) {
+        setModalErr(`Total unit weightage marks (${marksSum}) must equal paper total marks (${form.totalMarks}).`);
+        return;
+      }
+      if (mode === 'percentage' && Math.abs(pctSum - 100) > 0.05) {
+        setModalErr(`Total unit weightage (${pctSum}%) must equal 100%.`);
+        return;
+      }
     }
 
     setSaving(true);
@@ -347,6 +384,90 @@ export default function PatternsPage() {
     setVersionsModal(p);
     const { data } = await api.get(`/patterns/${p._id}/versions`);
     setVersionsList(data.versions || []);
+  };
+
+  const openWeightageModal = async (patternId) => {
+    setQuickWeightageErr('');
+    try {
+      const { data } = await api.get(`/patterns/${patternId}`);
+      const p = data.pattern;
+      setWeightageModal(p);
+      setQuickWeightageCfg({
+        ...createDefaultWeightageConfig(),
+        ...(p.weightageConfig || {}),
+      });
+      setQuickWeightageUnits(Array.isArray(p.unitDistribution) ? p.unitDistribution : []);
+    } catch (error) {
+      setErr(error.response?.data?.message || 'Failed to load pattern weightage.');
+    }
+  };
+
+  const saveQuickWeightage = async () => {
+    if (!weightageModal) return;
+    setQuickWeightageErr('');
+    setSavingWeightage(true);
+    try {
+      const { data } = await api.patch(`/patterns/${weightageModal._id}/weightage`, {
+        weightageConfig: quickWeightageCfg,
+        unitDistribution: quickWeightageUnits,
+      });
+      setMsg(data.message || 'Unit-wise weightage saved.');
+      setWeightageModal(null);
+      load();
+    } catch (error) {
+      setQuickWeightageErr(error.response?.data?.message || 'Failed to save unit-wise weightage.');
+    } finally {
+      setSavingWeightage(false);
+    }
+  };
+
+  const handleAiDetectPattern = async () => {
+    setModalErr('');
+    if (!form.subjectId) {
+      setModalErr('Please select a subject first before running AI Detect Paper Pattern.');
+      return;
+    }
+    setAiDetecting(true);
+    setAiResult(null);
+    try {
+      const { data } = await api.post('/patterns/ai-detect', {
+        subjectId: form.subjectId,
+        syllabusId: form.syllabusId || undefined,
+      });
+      setAiResult(data);
+    } catch (error) {
+      setModalErr(error.response?.data?.message || 'AI pattern detection failed.');
+    } finally {
+      setAiDetecting(false);
+    }
+  };
+
+  const applyAiPatternToForm = () => {
+    if (!aiResult?.found || !aiResult.pattern) return;
+    const p = aiResult.pattern;
+    setForm((f) => ({
+      ...f,
+      name: p.name || f.name,
+      academicYear: aiResult.academicYear || f.academicYear,
+      semester: aiResult.semester || f.semester,
+      examType: p.examType || f.examType,
+      syllabusId: aiResult.syllabusId || f.syllabusId,
+      durationMinutes: p.durationMinutes || f.durationMinutes,
+      totalMarks: p.totalMarks || f.totalMarks,
+      status: 'draft', // Always keep AI-detected pattern as Draft for verification
+      sections: (p.sections || []).map((s) => ({
+        sectionName: s.sectionName || 'Q1',
+        title: s.title || `Question ${s.sectionName || 'Q1'}`,
+        questionType: s.questionType || 'Short Answer',
+        selectionType: s.selectionType || 'Compulsory',
+        numQuestions: Number(s.numQuestions || 1),
+        compulsoryCount: Number(s.compulsoryCount || s.numQuestions || 1),
+        marksPerQuestion: Number(s.marksPerQuestion || 1),
+        instructions: s.instructions || '',
+        internalChoices: s.internalChoices || '',
+        advancedSettings: createDefaultAdvancedSettings(),
+      })),
+    }));
   };
 
   const confirmDelete = async () => {
@@ -422,6 +543,11 @@ export default function PatternsPage() {
                 <tr key={p._id} className="hover:bg-slate-50/70">
                   <td className="px-4 py-3 font-semibold text-slate-900">
                     {p.name}
+                    {p.weightageConfig?.enabled && (
+                      <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold border border-indigo-200">
+                        Weighted
+                      </span>
+                    )}
                     {p.paperUsageCount > 0 && (
                       <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-medium">
                         {p.paperUsageCount} paper(s)
@@ -464,6 +590,13 @@ export default function PatternsPage() {
                         className={`p-1.5 rounded-lg ${p.isActive !== false ? 'text-amber-600 hover:bg-amber-50' : 'text-emerald-600 hover:bg-emerald-50'}`}
                       >
                         <Power className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => openWeightageModal(p._id)}
+                        title="Configure Unit-wise Weightage"
+                        className="p-1.5 rounded-lg text-indigo-700 hover:bg-indigo-50"
+                      >
+                        <Scale className="w-4 h-4" />
                       </button>
                       <button
                         onClick={() => openVersions(p)}
@@ -523,9 +656,116 @@ export default function PatternsPage() {
 
           {/* GENERAL SETTINGS */}
           <div className="space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-blue-900 border-b border-slate-100 pb-1.5">
-              General Settings
-            </h4>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-1.5">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-blue-900">
+                General Settings
+              </h4>
+              <button
+                type="button"
+                onClick={handleAiDetectPattern}
+                disabled={aiDetecting || !form.subjectId}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-700 text-white text-xs font-semibold hover:bg-indigo-800 disabled:opacity-50"
+              >
+                <Sparkles className={`w-3.5 h-3.5 ${aiDetecting ? 'animate-pulse' : ''}`} />
+                {aiDetecting ? 'Detecting Pattern...' : 'AI Detect Paper Pattern'}
+              </button>
+            </div>
+
+            {aiResult && (
+              <div
+                className={`rounded-xl border p-3.5 space-y-2.5 text-xs ${
+                  aiResult.found
+                    ? 'bg-indigo-50/60 border-indigo-200 text-slate-800'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold">
+                      {aiResult.found
+                        ? `Pattern Detected (${aiResult.method === 'gemini_ai' ? 'Gemini AI' : 'PDF Pattern Parser'})`
+                        : aiResult.message || 'No official examination pattern was found in the selected syllabus.'}
+                    </span>
+                    {aiResult.confidence && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                        {aiResult.confidence.toUpperCase()} {aiResult.confidenceScore}%
+                      </span>
+                    )}
+                    {aiResult.pageRef && (
+                      <span className="px-2 py-0.5 rounded bg-white border border-indigo-200 text-indigo-800 text-[10px] font-semibold">
+                        Source: {aiResult.pageRef}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAiResult(null)}
+                    className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 text-[11px] font-semibold"
+                  >
+                    <X className="w-3.5 h-3.5" /> Clear AI Results
+                  </button>
+                </div>
+
+                {aiResult.warnings?.length > 0 && (
+                  <ul className="list-disc pl-5 text-[11px] text-amber-900 space-y-0.5">
+                    {aiResult.warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                )}
+
+                {aiResult.found && aiResult.pattern && (
+                  <>
+                    <div className="flex flex-wrap gap-3 text-[11px] text-slate-700">
+                      <span>Exam Type: <strong>{aiResult.pattern.examType}</strong></span>
+                      <span>Total Marks: <strong>{aiResult.pattern.totalMarks}</strong></span>
+                      <span>Duration: <strong>{aiResult.pattern.durationMinutes ? `${aiResult.pattern.durationMinutes} mins` : 'Not specified'}</strong></span>
+                      <span>Sections: <strong>{aiResult.pattern.sections?.length || 0}</strong></span>
+                    </div>
+                    <div className="overflow-x-auto bg-white rounded-lg border border-indigo-100">
+                      <table className="w-full text-[11px] text-left">
+                        <thead className="bg-slate-50 text-slate-600 uppercase">
+                          <tr>
+                            <th className="px-2.5 py-1.5">Q</th>
+                            <th className="px-2.5 py-1.5">Type</th>
+                            <th className="px-2.5 py-1.5">Selection</th>
+                            <th className="px-2.5 py-1.5">Attempt / Avail</th>
+                            <th className="px-2.5 py-1.5">Marks/Q</th>
+                            <th className="px-2.5 py-1.5 text-right">Total</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {aiResult.pattern.sections.map((s) => (
+                            <tr key={s.sectionName}>
+                              <td className="px-2.5 py-1 font-bold">{s.sectionName}</td>
+                              <td className="px-2.5 py-1">{s.questionType}</td>
+                              <td className="px-2.5 py-1">{s.selectionType}</td>
+                              <td className="px-2.5 py-1">{s.compulsoryCount} / {s.numQuestions}</td>
+                              <td className="px-2.5 py-1">{s.marksPerQuestion}</td>
+                              <td className="px-2.5 py-1 text-right font-bold">{s.totalSectionMarks}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {aiResult.rawSnippet && (
+                      <pre className="p-2 rounded bg-slate-900 text-slate-100 text-[10px] overflow-x-auto whitespace-pre-wrap">
+                        {aiResult.rawSnippet}
+                      </pre>
+                    )}
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={applyAiPatternToForm}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Apply to Existing Form (as Draft)
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Pattern Name</label>
@@ -732,6 +972,16 @@ export default function PatternsPage() {
             </div>
           </div>
 
+          {/* UNIT-WISE WEIGHTAGE CONFIGURATION */}
+          <WeightageConfigEditor
+            syllabusUnits={filteredSyllabi.find((s) => s._id === form.syllabusId)?.units || []}
+            totalMarks={form.totalMarks}
+            weightageConfig={form.weightageConfig}
+            unitDistribution={form.unitDistribution}
+            onChangeConfig={(cfg) => setForm((f) => ({ ...f, weightageConfig: cfg }))}
+            onChangeUnits={(units) => setForm((f) => ({ ...f, unitDistribution: units }))}
+          />
+
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
             <button
               type="button"
@@ -780,6 +1030,90 @@ export default function PatternsPage() {
                   {s.internalChoices && <p className="text-indigo-700">Internal Choices: {s.internalChoices}</p>}
                 </div>
               ))}
+            </div>
+            {viewPattern.weightageConfig?.enabled && viewPattern.unitDistribution?.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-slate-200">
+                <h5 className="text-xs font-bold uppercase tracking-wider text-indigo-800">
+                  Unit-wise Weightage ({viewPattern.weightageConfig.mode === 'marks' ? 'Marks Mode' : 'Percentage Mode'})
+                </h5>
+                <div className="border border-slate-200 rounded-lg overflow-hidden">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 text-slate-500 uppercase">
+                      <tr>
+                        <th className="px-3 py-2">Unit</th>
+                        <th className="px-3 py-2">Weightage (%)</th>
+                        <th className="px-3 py-2">Target Marks</th>
+                        <th className="px-3 py-2">Topic Breakdown</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {viewPattern.unitDistribution.map((u) => (
+                        <tr key={u.unitNumber}>
+                          <td className="px-3 py-2 font-semibold text-slate-800">
+                            Unit {u.unitNumber}{u.unitTitle ? `: ${u.unitTitle}` : ''}
+                          </td>
+                          <td className="px-3 py-2">{u.percentage}%</td>
+                          <td className="px-3 py-2 font-bold text-blue-900">{u.targetMarks}m</td>
+                          <td className="px-3 py-2 text-slate-600">
+                            {u.topics?.length > 0
+                              ? u.topics.map((t) => `${t.topic} (${t.percentage}% / ${t.targetMarks}m)`).join(', ')
+                              : 'All topics'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Quick Unit-wise Weightage Modal */}
+      <Modal
+        open={!!weightageModal}
+        onClose={() => setWeightageModal(null)}
+        title={`Unit-wise Weightage: ${weightageModal?.name || ''}`}
+        maxWidth="max-w-3xl"
+      >
+        {weightageModal && (
+          <div className="space-y-4">
+            <AlertBanner type="error" message={quickWeightageErr} onClose={() => setQuickWeightageErr('')} />
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 flex flex-wrap justify-between gap-2">
+              <span>
+                Subject: <strong>{weightageModal.subjectId?.code} - {weightageModal.subjectId?.name}</strong>
+              </span>
+              <span>
+                Total Paper Marks: <strong className="text-blue-900">{weightageModal.totalMarks} Marks</strong>
+              </span>
+            </div>
+            <WeightageConfigEditor
+              syllabusUnits={
+                syllabi.find((s) => s._id === (weightageModal.syllabusId?._id || weightageModal.syllabusId))?.units || []
+              }
+              totalMarks={weightageModal.totalMarks}
+              weightageConfig={quickWeightageCfg}
+              unitDistribution={quickWeightageUnits}
+              onChangeConfig={setQuickWeightageCfg}
+              onChangeUnits={setQuickWeightageUnits}
+            />
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setWeightageModal(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-sm text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingWeightage}
+                onClick={saveQuickWeightage}
+                className="px-5 py-2 rounded-lg bg-blue-900 text-white text-sm font-semibold hover:bg-blue-800 disabled:opacity-60"
+              >
+                {savingWeightage ? 'Saving...' : 'Save Weightage'}
+              </button>
             </div>
           </div>
         )}

@@ -11,11 +11,129 @@ const User = require('../models/User');
 const { AppError, asyncHandler } = require('../middleware/errorHandler');
 const { logAudit } = require('../utils/auditLogger');
 const { notifyUser } = require('../services/notificationService');
-const { generatePaperSets } = require('../services/paperGenerator');
+const { generatePaperSets, fetchApprovedPool } = require('../services/paperGenerator');
+const { checkWeightageAvailability } = require('../services/weightageService');
 const { generatePaperPDF } = require('../services/pdfGenerator');
 
+const previewAvailability = asyncHandler(async (req, res) => {
+  const { subjectId, syllabusId, patternId, language, numSets, useWeightage } = req.body;
+  const deptId = req.user.departmentId;
+
+  if (req.user.role === 'teacher') {
+    const assignment = await TeacherSubjectAssignment.findOne({
+      teacherId: req.user._id,
+      subjectId,
+      status: 'active',
+    });
+    if (!assignment) throw new AppError('You are not assigned to this subject.', 403);
+  }
+
+  const [syllabus, pattern, settings] = await Promise.all([
+    Syllabus.findOne({
+      _id: syllabusId,
+      departmentId: deptId,
+      subjectId,
+      status: { $in: ['active', 'approved'] },
+      isActive: { $ne: false },
+    }).lean(),
+    PaperPattern.findOne({
+      _id: patternId,
+      departmentId: deptId,
+      subjectId,
+      status: 'approved',
+      isActive: { $ne: false },
+      $or: [{ isPublished: true }, { isPublished: { $exists: false } }],
+    }).lean(),
+    SystemSetting.findOne({ key: 'global' }).lean(),
+  ]);
+
+  if (!syllabus) throw new AppError('Syllabus not found for subject.', 404);
+  if (!pattern) throw new AppError('Active, published paper pattern not found for subject.', 404);
+
+  const selectedLanguage = language || settings?.languages?.[0] || 'English';
+  const setCount = Math.max(3, Number(numSets) || settings?.defaultSetCount || 3);
+
+  // Surface syllabus-approved weightage/marks if pattern doesn't override them
+  let effectivePattern = pattern;
+  let syllabusDistributionApplied = false;
+  if (
+    (!pattern.weightageConfig?.enabled || !pattern.unitDistribution?.length) &&
+    (['approved', 'published'].includes(syllabus.marksApprovalStatus) ||
+      ['approved', 'published'].includes(syllabus.weightageApprovalStatus))
+  ) {
+    const sylUnits = (syllabus.units || []).filter(
+      (u) => Number(u.examMarks) > 0 || Number(u.weightagePercentage) > 0
+    );
+    if (sylUnits.length > 0) {
+      const useMarksMode =
+        ['approved', 'published'].includes(syllabus.marksApprovalStatus) &&
+        syllabus.totalExamMarks === pattern.totalMarks;
+      effectivePattern = {
+        ...pattern,
+        weightageConfig: {
+          enabled: true,
+          mode: useMarksMode ? 'marks' : 'percentage',
+          allowDeviation: false,
+          maxDeviationMarks: 0,
+        },
+        unitDistribution: sylUnits.map((u) => ({
+          unitNumber: u.unitNumber,
+          unitTitle: u.title,
+          percentage: Number(u.weightagePercentage || 0),
+          targetMarks: useMarksMode
+            ? Number(u.examMarks || 0)
+            : Math.round((pattern.totalMarks * Number(u.weightagePercentage || 0)) / 100 * 100) / 100,
+          topics: (u.topics || [])
+            .filter((t) => Number(t.examMarks) > 0 || Number(t.weightagePercentage) > 0)
+            .map((t) => ({
+              topic: t.title,
+              percentage: Number(t.weightagePercentage || 0),
+              targetMarks: useMarksMode
+                ? Number(t.examMarks || 0)
+                : Math.round((pattern.totalMarks * Number(t.weightagePercentage || 0)) / 100 * 100) / 100,
+            })),
+        })),
+      };
+      syllabusDistributionApplied = true;
+    }
+  }
+
+  const approvedPool = await fetchApprovedPool({
+    departmentId: deptId,
+    subjectId,
+    syllabusVersion: syllabus.version,
+    language: selectedLanguage,
+  });
+
+  const availability = checkWeightageAvailability({
+    approvedPool,
+    pattern: effectivePattern,
+    numSets: setCount,
+    useWeightage:
+      useWeightage !== undefined
+        ? Boolean(useWeightage)
+        : Boolean(effectivePattern.weightageConfig?.enabled),
+  });
+
+  const marksConflictWarning =
+    syllabus.totalExamMarks &&
+    ['approved', 'published'].includes(syllabus.marksApprovalStatus) &&
+    Number(syllabus.totalExamMarks) !== Number(pattern.totalMarks)
+      ? `Warning: Approved syllabus total examination marks (${syllabus.totalExamMarks}) differs from selected paper pattern total marks (${pattern.totalMarks}).`
+      : null;
+
+  res.json({
+    success: true,
+    availability,
+    totalApprovedQuestions: approvedPool.length,
+    patternWeightageEnabled: Boolean(effectivePattern.weightageConfig?.enabled),
+    syllabusDistributionApplied,
+    marksConflictWarning,
+  });
+});
+
 const generatePapers = asyncHandler(async (req, res) => {
-  const { title, examType, examDate, subjectId, syllabusId, patternId, language, numSets } = req.body;
+  const { title, examType, examDate, subjectId, syllabusId, patternId, language, numSets, useWeightage } = req.body;
   const deptId = req.user.departmentId;
 
   if (req.user.role === 'teacher') {
@@ -52,13 +170,20 @@ const generatePapers = asyncHandler(async (req, res) => {
   if (!syllabus) throw new AppError('Syllabus not found for subject.', 404);
   if (!pattern) throw new AppError('Active, published paper pattern not found for subject.', 404);
 
-  const { generatedSets, validation } = await generatePaperSets({
+  const {
+    generatedSets,
+    validation,
+    availability,
+    weightageSummary,
+    useWeightage: appliedWeightage,
+  } = await generatePaperSets({
     departmentId: deptId,
     subjectId,
     syllabusVersion: syllabus.version,
     pattern,
     language: language || settings?.languages?.[0] || 'English',
     numSets: Math.max(3, Number(numSets) || settings?.defaultSetCount || 3),
+    useWeightage: useWeightage !== undefined ? Boolean(useWeightage) : null,
   });
 
   const batchCode = `${subject.code}-${Date.now().toString().slice(-6)}`;
@@ -80,9 +205,13 @@ const generatePapers = asyncHandler(async (req, res) => {
       totalMarks: pattern.totalMarks,
       durationMinutes: pattern.durationMinutes,
       sections: pattern.sections,
+      unitDistribution: pattern.unitDistribution || [],
+      weightageConfig: pattern.weightageConfig || { enabled: false },
     },
     language: language || 'English',
     numSets: generatedSets.length,
+    useWeightage: appliedWeightage,
+    weightageSummary,
     generatedBy: req.user._id,
     status: 'Draft',
     history: [
@@ -135,10 +264,14 @@ const generatePapers = asyncHandler(async (req, res) => {
 
   res.status(201).json({
     success: true,
-    message: `Successfully generated ${savedSets.length} distinct examination paper sets.`,
+    message: `Successfully generated ${savedSets.length} distinct examination paper sets${
+      appliedWeightage ? ' matching unit-wise weightage' : ''
+    }.`,
     batch,
     sets: savedSets,
     validation,
+    availability,
+    weightageSummary,
   });
 });
 
@@ -410,6 +543,7 @@ const deletePaperBatch = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
+  previewAvailability,
   generatePapers,
   getPaperBatches,
   getPaperBatchById,

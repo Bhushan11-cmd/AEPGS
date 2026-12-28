@@ -283,116 +283,68 @@ const deleteQuestion = asyncHandler(async (req, res) => {
   res.json({ success: true, message: 'Question deleted.' });
 });
 
-const deleteEligibleQuestions = async ({ req, questions, auditAction, extraDetails = {} }) => {
-  let eligible = questions;
-  let skippedUnauthorized = 0;
-  let skippedApproved = 0;
-
-  if (req.user.role === 'teacher') {
-    eligible = [];
-    for (const q of questions) {
-      if (String(q.createdBy) !== String(req.user._id)) {
-        skippedUnauthorized++;
-      } else if (q.approvalStatus === 'Approved') {
-        skippedApproved++;
-      } else {
-        eligible.push(q);
-      }
-    }
-  }
-
-  if (eligible.length === 0) {
-    if (skippedUnauthorized > 0 && skippedApproved === 0) {
-      throw new AppError('You can only delete your own questions.', 403);
-    }
-    throw new AppError('Approved questions cannot be deleted by teachers.', 403);
-  }
-
-  const eligibleIds = eligible.map((q) => q._id);
-  const usedSets = await PaperSet.find({ 'sections.questions.questionId': { $in: eligibleIds } })
-    .select('sections.questions.questionId')
-    .lean();
-
-  const usedIdSet = new Set();
-  for (const ps of usedSets) {
-    for (const sec of ps.sections || []) {
-      for (const item of sec.questions || []) {
-        if (item.questionId) usedIdSet.add(String(item.questionId));
-      }
-    }
-  }
-
-  const deletable = eligible.filter((q) => !usedIdSet.has(String(q._id)));
-  const skippedUsedInPapers = eligible.length - deletable.length;
-
-  if (deletable.length === 0) {
-    throw new AppError('Selected question(s) cannot be deleted because they are already used in generated exam papers.', 400);
-  }
-
-  const deletableIds = deletable.map((q) => q._id);
-  const result = await Question.deleteMany({
-    _id: { $in: deletableIds },
-    departmentId: req.user.departmentId,
-  });
-
-  const deletedCount = result.deletedCount || 0;
-  const skippedCount = skippedUnauthorized + skippedApproved + skippedUsedInPapers;
-
-  await logAudit({
-    user: req.user,
-    action: auditAction,
-    recordType: 'Question',
-    details: {
-      deletedCount,
-      skippedCount,
-      questionCodes: deletable.slice(0, 100).map((q) => q.questionCode),
-      ...extraDetails,
-    },
-    req,
-  });
-
-  return {
-    deletedCount,
-    skippedCount,
-    message:
-      skippedCount > 0
-        ? req.user.role === 'department'
-          ? `Cleared ${deletedCount} question(s). ${skippedCount} question(s) were skipped because they are used in generated papers.`
-          : `Cleared ${deletedCount} question(s). ${skippedCount} question(s) were skipped (approved, unauthorized, or used in papers).`
-        : `${deletedCount} question(s) deleted.`,
-  };
-};
-
 const bulkDeleteQuestions = asyncHandler(async (req, res) => {
   const { questionIds } = req.body;
   if (!Array.isArray(questionIds) || questionIds.length === 0) {
-    throw new AppError('Select at least one question to delete.', 400);
-  }
-
-  const uniqueIds = [...new Set(questionIds.map((id) => String(id).trim()).filter(Boolean))];
-  const invalidIds = uniqueIds.filter((id) => !mongoose.Types.ObjectId.isValid(id));
-  if (invalidIds.length > 0) {
-    throw new AppError('One or more question IDs are invalid.', 400);
+    throw new AppError('Please select at least one question to delete.', 400);
   }
 
   const questions = await Question.find({
-    _id: { $in: uniqueIds },
+    _id: { $in: questionIds },
     departmentId: req.user.departmentId,
-  })
-    .select('_id questionCode createdBy approvalStatus')
-    .lean();
+  }).lean();
 
   if (questions.length === 0) {
     throw new AppError('No matching questions found.', 404);
   }
 
-  const outcome = await deleteEligibleQuestions({
-    req,
-    questions,
-    auditAction: 'QUESTIONS_BULK_DELETED',
-  });
+  const deletedIds = [];
+  const skipped = [];
 
-  res.json({ success: true, ...outcome });
+  for (const q of questions) {
+    if (req.user.role === 'teacher') {
+      if (String(q.createdBy) !== String(req.user._id)) {
+        skipped.push({ code: q.questionCode, reason: 'Not your question' });
+        continue;
+      }
+      if (q.approvalStatus === 'Approved') {
+        skipped.push({ code: q.questionCode, reason: 'Approved questions cannot be deleted by teachers' });
+        continue;
+      }
+    }
+
+    const usedInSet = await PaperSet.exists({ 'sections.questions.questionId': q._id });
+    if (usedInSet) {
+      skipped.push({ code: q.questionCode, reason: 'Already used in generated exam papers' });
+      continue;
+    }
+
+    await Question.deleteOne({ _id: q._id });
+    deletedIds.push(q._id);
+  }
+
+  if (deletedIds.length > 0) {
+    await logAudit({
+      user: req.user,
+      action: 'QUESTIONS_BULK_DELETED',
+      recordType: 'Question',
+      details: { deletedCount: deletedIds.length, skippedCount: skipped.length },
+      req,
+    });
+  }
+
+  const msgParts = [`Deleted ${deletedIds.length} question(s).`];
+  if (skipped.length > 0) {
+    msgParts.push(`Skipped ${skipped.length} protected question(s).`);
+  }
+
+  res.json({
+    success: true,
+    deletedCount: deletedIds.length,
+    skippedCount: skipped.length,
+    skipped,
+    message: msgParts.join(' '),
+  });
 });
 
 const clearQuestionBank = asyncHandler(async (req, res) => {
@@ -427,17 +379,49 @@ const clearQuestionBank = asyncHandler(async (req, res) => {
     });
   }
 
-  const outcome = await deleteEligibleQuestions({
-    req,
-    questions,
-    auditAction: 'QUESTION_BANK_CLEARED',
-    extraDetails: {
-      subjectId: subjectId || 'all',
-      approvalStatus: approvalStatus || 'all',
-    },
-  });
+  const deletedIds = [];
+  const skipped = [];
 
-  res.json({ success: true, ...outcome });
+  for (const q of questions) {
+    if (req.user.role === 'teacher' && q.approvalStatus === 'Approved') {
+      skipped.push({ code: q.questionCode, reason: 'Approved questions cannot be deleted by teachers' });
+      continue;
+    }
+    const usedInSet = await PaperSet.exists({ 'sections.questions.questionId': q._id });
+    if (usedInSet) {
+      skipped.push({ code: q.questionCode, reason: 'Already used in generated exam papers' });
+      continue;
+    }
+    await Question.deleteOne({ _id: q._id });
+    deletedIds.push(q._id);
+  }
+
+  if (deletedIds.length > 0) {
+    await logAudit({
+      user: req.user,
+      action: 'QUESTION_BANK_CLEARED',
+      recordType: 'Question',
+      details: {
+        deletedCount: deletedIds.length,
+        skippedCount: skipped.length,
+        subjectId: subjectId || 'all',
+        approvalStatus: approvalStatus || 'all',
+      },
+      req,
+    });
+  }
+
+  res.json({
+    success: true,
+    deletedCount: deletedIds.length,
+    skippedCount: skipped.length,
+    message:
+      skipped.length > 0
+        ? req.user.role === 'department'
+          ? `Cleared ${deletedIds.length} question(s). ${skipped.length} question(s) were skipped because they are used in generated papers.`
+          : `Cleared ${deletedIds.length} question(s). ${skipped.length} question(s) were skipped (approved, unauthorized, or used in papers).`
+        : `${deletedIds.length} question(s) deleted.`,
+  });
 });
 
 const reviewQuestion = asyncHandler(async (req, res) => {
@@ -533,35 +517,23 @@ const uploadPreview = asyncHandler(async (req, res) => {
 
   if (!subject) throw new AppError('Subject not found.', 404);
 
-  // Repeated-import prevention via SHA-256 hash (only block if questions from that upload still exist)
+  // Repeated-import prevention via SHA-256 hash
   const fileBuffer = fs.readFileSync(req.file.path);
   const fileHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
-  const targetSyllabusVersion = syllabus?.version || '1.0';
-  const allowReimport = req.body.allowReimport === true || req.body.allowReimport === 'true';
 
-  if (!allowReimport) {
-    const previousUploads = await QuestionBankUpload.find({
-      departmentId: deptId,
-      subjectId,
-      fileHash,
-      syllabusVersion: targetSyllabusVersion,
-      status: 'completed',
-    })
-      .sort({ createdAt: -1 })
-      .lean();
-
-    for (const prev of previousUploads) {
-      const remainingCount = await Question.countDocuments({ uploadBatchId: prev._id });
-      if (remainingCount > 0) {
-        safeUnlink(req.file.path);
-        throw new AppError(
-          `This exact file ("${prev.originalName}") was already imported on ${new Date(
-            prev.createdAt
-          ).toLocaleString()} and still has ${remainingCount} question(s) in the bank.`,
-          409
-        );
-      }
-    }
+  const alreadyCompleted = await QuestionBankUpload.findOne({
+    departmentId: deptId,
+    subjectId,
+    fileHash,
+    status: 'completed',
+  });
+  if (alreadyCompleted) {
+    throw new AppError(
+      `This exact file ("${alreadyCompleted.originalName}") was already imported on ${new Date(
+        alreadyCompleted.createdAt
+      ).toLocaleString()}. Repeated identical imports are blocked.`,
+      409
+    );
   }
 
   const ext = path.extname(req.file.originalname).toLowerCase().replace('.', '');

@@ -54,6 +54,7 @@ const paperSetSchema = new mongoose.Schema(
       isValid: { type: Boolean, default: true },
       checks: { type: [validationCheckSchema], default: [] },
     },
+    weightageSummary: { type: mongoose.Schema.Types.Mixed, default: null },
     pdfPath: { type: String, default: '' },
     pdfGeneratedAt: { type: Date, default: null },
     version: { type: Number, default: 1 },

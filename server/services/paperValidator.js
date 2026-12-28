@@ -1,11 +1,17 @@
+const { computeSetWeightageSummary } = require('./weightageService');
+
 /**
  * Paper Validator Service
  * Verifies exact total marks, section-wise marks, question count, unit coverage,
  * topic coverage, difficulty distribution, compulsory/optional rules,
- * intra-set duplicates, and inter-set repeats.
+ * intra-set duplicates, inter-set repeats, and unit-wise weightage compliance.
  */
 
-const validatePaperBatch = (sets, pattern) => {
+const validatePaperBatch = (sets, pattern, options = {}) => {
+  const useWeightage =
+    options.useWeightage !== undefined
+      ? Boolean(options.useWeightage) && Boolean(pattern.weightageConfig?.enabled)
+      : Boolean(pattern.weightageConfig?.enabled);
   const globalUsedIds = new Set();
   const setReports = [];
 
@@ -111,9 +117,23 @@ const validatePaperBatch = (sets, pattern) => {
         : 'Cross-set repeat allowed by pattern',
     });
 
+    const weightageSummary = computeSetWeightageSummary(setObj, pattern);
+    setObj.weightageSummary = weightageSummary;
+
+    if (useWeightage && pattern.unitDistribution?.length > 0) {
+      const unitDetail = weightageSummary.units
+        .map((u) => `U${u.unitNumber}: ${u.actualMarks}/${u.targetMarks}m`)
+        .join(', ');
+      checks.push({
+        name: 'Unit-wise Weightage Compliance',
+        passed: weightageSummary.isCompliant,
+        detail: `${weightageSummary.complianceStatus} (${unitDetail})`,
+      });
+    }
+
     const isValid = checks.every((c) => c.passed);
     setObj.validationReport = { isValid, checks };
-    setReports.push({ setName: setObj.setName, isValid, checks });
+    setReports.push({ setName: setObj.setName, isValid, checks, weightageSummary });
   }
 
   const allValid = setReports.every((r) => r.isValid);

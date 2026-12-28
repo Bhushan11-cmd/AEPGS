@@ -44,7 +44,7 @@ const createEmptyForm = (subjectId = '', syllabi = []) => {
 export default function TeacherQuestionBankPage() {
   const { user } = useAuth();
   const { config } = useSystemConfig();
-  const questionTypes = Array.from(new Set([...(config.questionTypes || []), 'Descriptive']));
+  const questionTypes = config.questionTypes || [];
   const difficultyLevels = config.difficultyLevels || [];
   const bloomLevels = config.bloomLevels || [];
   const languages = config.languages || [];
@@ -76,12 +76,8 @@ export default function TeacherQuestionBankPage() {
   const [viewQuestion, setViewQuestion] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
-
   const [selectedIds, setSelectedIds] = useState([]);
-  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
-  const [clearBankOpen, setClearBankOpen] = useState(false);
-  const [clearingBank, setClearingBank] = useState(false);
 
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -130,7 +126,6 @@ export default function TeacherQuestionBankPage() {
       });
       setQuestions(data.questions || []);
       setPagination(data.pagination || { total: (data.questions || []).length, page: 1, totalPages: 1 });
-      setSelectedIds([]);
     } catch (error) {
       setErr(error.response?.data?.message || 'Failed to load subject questions.');
     } finally {
@@ -249,70 +244,42 @@ export default function TeacherQuestionBankPage() {
   };
 
   const isOwnQuestion = (q) => String(q.createdBy?._id || q.createdBy) === String(currentUserId);
-  const isDeletableQuestion = (q) => isOwnQuestion(q) && q.approvalStatus !== 'Approved';
-
-  const deletableQuestions = questions.filter(isDeletableQuestion);
+  const deletableQuestions = questions.filter((q) => isOwnQuestion(q) && q.approvalStatus !== 'Approved');
   const allDeletableSelected =
     deletableQuestions.length > 0 && deletableQuestions.every((q) => selectedIds.includes(q._id));
 
-  const toggleSelect = (id) => {
+  const toggleSelectQuestion = (id) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const toggleSelectAll = () => {
+  const toggleSelectAllDeletable = () => {
     if (allDeletableSelected) {
-      setSelectedIds([]);
+      const pageSet = new Set(deletableQuestions.map((q) => q._id));
+      setSelectedIds((prev) => prev.filter((id) => !pageSet.has(id)));
     } else {
-      setSelectedIds(deletableQuestions.map((q) => q._id));
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...deletableQuestions.map((q) => q._id)])));
     }
   };
 
-  const confirmBulkDeleteQuestions = async () => {
+  const handleBulkDelete = async () => {
     if (selectedIds.length === 0) return;
+    const ok = window.confirm(
+      `Permanently delete ${selectedIds.length} selected question(s)?\n\nApproved questions, other teachers' questions, and questions used in papers cannot be deleted and will be skipped.`
+    );
+    if (!ok) return;
     setBulkDeleting(true);
-    setErr('');
-    try {
-      const { data } = await api.post('/questions/bulk-delete', { questionIds: selectedIds });
-      setMsg(data.message || `${data.deletedCount || selectedIds.length} question(s) deleted.`);
-      setBulkDeleteOpen(false);
-      const deletingEntirePage = selectedIds.length >= questions.length && page > 1;
-      setSelectedIds([]);
-      await loadSummaries();
-      if (deletingEntirePage) {
-        setPage((p) => Math.max(1, p - 1));
-      } else {
-        await loadQuestions();
-      }
-    } catch (error) {
-      setErr(error.response?.data?.message || 'Failed to delete selected questions.');
-      setBulkDeleteOpen(false);
-    } finally {
-      setBulkDeleting(false);
-    }
-  };
-
-  const hasAnyTeacherQuestions = subjectSummaries.some((s) => (s.stats?.total || 0) > 0);
-  const hasSelectedSubjectQuestions =
-    selectedSubject && ((selectedSubject.stats?.total || 0) > 0 || questions.length > 0);
-
-  const confirmClearTeacherQuestions = async () => {
-    setClearingBank(true);
     setErr('');
     setMsg('');
     try {
-      const payload = selectedSubject ? { subjectId: selectedSubject._id } : {};
-      const { data } = await api.post('/questions/clear', payload);
-      setMsg(data.message || 'Question bank cleared.');
-      setClearBankOpen(false);
+      const { data } = await api.post('/questions/bulk-delete', { questionIds: selectedIds });
+      setMsg(data.message);
       setSelectedIds([]);
-      setPage(1);
       await loadSummaries();
-      if (selectedSubject) await loadQuestions();
+      await loadQuestions();
     } catch (error) {
-      setErr(error.response?.data?.message || 'Failed to clear question bank.');
-      setClearBankOpen(false);
+      setErr(error.response?.data?.message || 'Bulk delete failed.');
     } finally {
-      setClearingBank(false);
+      setBulkDeleting(false);
     }
   };
 
@@ -345,16 +312,6 @@ export default function TeacherQuestionBankPage() {
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 text-white text-sm font-semibold hover:bg-blue-800"
               >
                 <Plus className="w-4 h-4" /> Add Question
-              </button>
-            )}
-            {(selectedSubject ? hasSelectedSubjectQuestions : hasAnyTeacherQuestions) && (
-              <button
-                type="button"
-                onClick={() => setClearBankOpen(true)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-rose-300 bg-rose-50 text-rose-700 text-sm font-semibold hover:bg-rose-100"
-              >
-                <Trash2 className="w-4 h-4" />
-                {selectedSubject ? 'Clear Subject Questions' : 'Clear Question Bank'}
               </button>
             )}
           </div>
@@ -527,84 +484,81 @@ export default function TeacherQuestionBankPage() {
               description="Try clearing your filters or click Add Question to submit a new question for this subject."
             />
           ) : (
-            <div className="space-y-3">
+            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
               {selectedIds.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-blue-50 border border-blue-200">
-                  <div className="flex items-center gap-3 text-sm">
-                    <span className="font-semibold text-blue-900">
-                      {selectedIds.length} question{selectedIds.length === 1 ? '' : 's'} selected
-                    </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-rose-50 border-b border-rose-200 text-xs">
+                  <span className="font-semibold text-rose-900">
+                    {selectedIds.length} question(s) selected
+                  </span>
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setSelectedIds([])}
-                      className="text-xs font-medium text-blue-800 hover:underline"
+                      className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
                     >
-                      Clear selection
+                      Clear Selection
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkDeleting}
+                      onClick={handleBulkDelete}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-rose-600 text-white font-semibold hover:bg-rose-700 disabled:opacity-60"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {bulkDeleting ? 'Deleting...' : `Delete Selected (${selectedIds.length})`}
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setBulkDeleteOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete Selected ({selectedIds.length})
-                  </button>
                 </div>
               )}
-
-              <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
-                    <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                      <tr>
-                        <th className="px-4 py-3 w-10">
-                          <input
-                            type="checkbox"
-                            checked={allDeletableSelected}
-                            disabled={deletableQuestions.length === 0}
-                            onChange={toggleSelectAll}
-                            title={
-                              deletableQuestions.length === 0
-                                ? 'No deletable questions on this page'
-                                : 'Select all deletable questions on this page'
-                            }
-                            className="w-4 h-4 rounded text-blue-900 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                          />
-                        </th>
-                        <th className="px-4 py-3">Question ID</th>
-                        <th className="px-4 py-3">Unit & Topic</th>
-                        <th className="px-4 py-3">Question</th>
-                        <th className="px-4 py-3">Type</th>
-                        <th className="px-4 py-3">Marks</th>
-                        <th className="px-4 py-3">Difficulty</th>
-                        <th className="px-4 py-3">Status</th>
-                        <th className="px-4 py-3 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {questions.map((q) => {
-                        const canModify = isDeletableQuestion(q);
-                        const isSelected = selectedIds.includes(q._id);
-                        return (
-                          <tr key={q._id} className={isSelected ? 'bg-blue-50/40' : 'hover:bg-slate-50/70'}>
-                            <td className="px-4 py-3">
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                disabled={!canModify}
-                                onChange={() => toggleSelect(q._id)}
-                                title={
-                                  canModify
-                                    ? 'Select question'
-                                    : isOwnQuestion(q)
-                                      ? 'Approved questions cannot be deleted'
-                                      : 'You can only delete your own questions'
-                                }
-                                className="w-4 h-4 rounded text-blue-900 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                              />
-                            </td>
-                            <td className="px-4 py-3 font-bold text-blue-900 whitespace-nowrap">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-3 py-3 w-10 text-center">
+                        <input
+                          type="checkbox"
+                          disabled={deletableQuestions.length === 0}
+                          checked={allDeletableSelected}
+                          onChange={toggleSelectAllDeletable}
+                          title="Select all deletable questions on this page"
+                        />
+                      </th>
+                      <th className="px-4 py-3">Question ID</th>
+                      <th className="px-4 py-3">Unit & Topic</th>
+                      <th className="px-4 py-3">Question</th>
+                      <th className="px-4 py-3">Type</th>
+                      <th className="px-4 py-3">Marks</th>
+                      <th className="px-4 py-3">Difficulty</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {questions.map((q) => {
+                      const canModify = isOwnQuestion(q) && q.approvalStatus !== 'Approved';
+                      return (
+                        <tr
+                          key={q._id}
+                          className={
+                            selectedIds.includes(q._id)
+                              ? 'bg-rose-50/40'
+                              : 'hover:bg-slate-50/70'
+                          }
+                        >
+                          <td className="px-3 py-3 text-center">
+                            <input
+                              type="checkbox"
+                              disabled={!canModify}
+                              checked={selectedIds.includes(q._id)}
+                              onChange={() => toggleSelectQuestion(q._id)}
+                              title={
+                                canModify
+                                  ? 'Select for bulk delete'
+                                  : 'Approved or other teacher questions cannot be deleted'
+                              }
+                            />
+                          </td>
+                          <td className="px-4 py-3 font-bold text-blue-900 whitespace-nowrap">
                             {q.questionCode}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
@@ -698,7 +652,6 @@ export default function TeacherQuestionBankPage() {
                   </button>
                 </div>
               </div>
-              </div>
             </div>
           )}
         </div>
@@ -789,16 +742,7 @@ export default function TeacherQuestionBankPage() {
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">Type</label>
               <select
                 value={form.questionType}
-                onChange={(e) => {
-                  if (e.target.value === '__custom__') {
-                    const custom = window.prompt('Enter custom Question Type:', form.questionType || '');
-                    if (custom && custom.trim()) {
-                      setForm({ ...form, questionType: custom.trim() });
-                    }
-                  } else {
-                    setForm({ ...form, questionType: e.target.value });
-                  }
-                }}
+                onChange={(e) => setForm({ ...form, questionType: e.target.value })}
                 className="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
               >
                 {questionTypes.map((t) => (
@@ -806,10 +750,6 @@ export default function TeacherQuestionBankPage() {
                     {t}
                   </option>
                 ))}
-                {!questionTypes.includes(form.questionType) && form.questionType && (
-                  <option value={form.questionType}>{form.questionType}</option>
-                )}
-                <option value="__custom__">+ Custom...</option>
               </select>
             </div>
             <div>
@@ -980,88 +920,6 @@ export default function TeacherQuestionBankPage() {
             </div>
           </div>
         )}
-      </Modal>
-
-      {/* Bulk Delete Confirmation Modal */}
-      <Modal
-        open={bulkDeleteOpen}
-        onClose={() => !bulkDeleting && setBulkDeleteOpen(false)}
-        title="Confirm Bulk Question Deletion"
-        maxWidth="max-w-md"
-      >
-        <div className="space-y-4 text-sm">
-          <p className="text-slate-700">
-            Are you sure you want to delete <strong>{selectedIds.length}</strong> selected question
-            {selectedIds.length === 1 ? '' : 's'}? This action cannot be undone.
-          </p>
-          <div className="flex flex-wrap gap-1.5 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-            {questions
-              .filter((q) => selectedIds.includes(q._id))
-              .slice(0, 8)
-              .map((q) => (
-                <span key={q._id} className="px-2 py-0.5 rounded bg-white border border-slate-200 font-semibold text-slate-700">
-                  {q.questionCode}
-                </span>
-              ))}
-            {selectedIds.length > 8 && (
-              <span className="px-2 py-0.5 text-slate-500">+{selectedIds.length - 8} more</span>
-            )}
-          </div>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              disabled={bulkDeleting}
-              onClick={() => setBulkDeleteOpen(false)}
-              className="px-4 py-2 rounded-lg border border-slate-300 text-sm disabled:opacity-60"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={bulkDeleting}
-              onClick={confirmBulkDeleteQuestions}
-              className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-60"
-            >
-              {bulkDeleting ? 'Deleting...' : `Delete ${selectedIds.length} Question${selectedIds.length === 1 ? '' : 's'}`}
-            </button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Clear Question Bank Modal */}
-      <Modal
-        open={clearBankOpen}
-        onClose={() => !clearingBank && setClearBankOpen(false)}
-        title={selectedSubject ? `Clear ${selectedSubject.code} Questions` : 'Clear My Question Bank'}
-        maxWidth="max-w-md"
-      >
-        <div className="space-y-4 text-sm">
-          <p className="text-slate-700">
-            Are you sure you want to delete{' '}
-            <strong>
-              {selectedSubject ? `your non-approved questions in ${selectedSubject.name}` : 'all your non-approved questions across assigned subjects'}
-            </strong>
-            ? Approved questions or questions used in generated papers are preserved safely.
-          </p>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              disabled={clearingBank}
-              onClick={() => setClearBankOpen(false)}
-              className="px-4 py-2 rounded-lg border border-slate-300 text-sm disabled:opacity-60"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={clearingBank}
-              onClick={confirmClearTeacherQuestions}
-              className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-60"
-            >
-              {clearingBank ? 'Clearing...' : 'Clear Question Bank'}
-            </button>
-          </div>
-        </div>
       </Modal>
     </div>
   );

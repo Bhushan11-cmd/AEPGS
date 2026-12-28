@@ -75,12 +75,24 @@ const sectionSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const topicWeightageSchema = new mongoose.Schema(
+  {
+    topic: { type: String, required: true, trim: true },
+    percentage: { type: Number, default: 0, min: 0, max: 100 },
+    targetMarks: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false }
+);
+
 const unitDistSchema = new mongoose.Schema(
   {
     unitNumber: { type: Number, required: true },
+    unitTitle: { type: String, trim: true, default: '' },
     minQuestions: { type: Number, default: 0, min: 0 },
     maxQuestions: { type: Number, default: 0, min: 0 },
     targetMarks: { type: Number, default: 0, min: 0 },
+    percentage: { type: Number, default: 0, min: 0, max: 100 },
+    topics: { type: [topicWeightageSchema], default: [] },
   },
   { _id: false }
 );
@@ -109,6 +121,12 @@ const paperPatternSchema = new mongoose.Schema(
     },
     sections: { type: [sectionSchema], required: true },
     unitDistribution: { type: [unitDistSchema], default: [] },
+    weightageConfig: {
+      enabled: { type: Boolean, default: false },
+      mode: { type: String, enum: ['percentage', 'marks'], default: 'percentage' },
+      allowDeviation: { type: Boolean, default: false },
+      maxDeviationMarks: { type: Number, default: 0, min: 0 },
+    },
     difficultyDistribution: {
       Easy: { type: Number, default: 0, min: 0 },
       Medium: { type: Number, default: 0, min: 0 },

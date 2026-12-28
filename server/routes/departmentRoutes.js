@@ -22,6 +22,8 @@ router.patch('/teacher-approvals/:id', deptCtrl.reviewTeacherApproval);
 router.get('/subjects', deptCtrl.getSubjects);
 router.post('/subjects', deptCtrl.createSubject);
 router.put('/subjects/:id', deptCtrl.updateSubject);
+router.post('/subjects/bulk-delete', deptCtrl.bulkDeleteSubjects);
+router.delete('/subjects/:id', deptCtrl.deleteSubject);
 
 router.post('/assignments', deptCtrl.assignTeacherToSubject);
 router.delete('/assignments/:id', deptCtrl.removeTeacherAssignment);

@@ -58,10 +58,6 @@ const CATEGORY_TO_PREF_KEY = {
   System: 'system',
 };
 
-const CATEGORY_ALIASES = {
-  Announcement: 'Announcements',
-};
-
 const MANDATORY_TYPES = new Set([
   'password_reset',
   'security_event',
@@ -125,8 +121,7 @@ const notifyUser = async ({
 
   const emailTo = recipientEmail || userDoc?.email || '';
   const finalRole = recipientRole || userDoc?.role || '';
-  const rawCategory = category || TYPE_TO_CATEGORY[type] || 'System';
-  const finalCategory = CATEGORY_ALIASES[rawCategory] || rawCategory;
+  const finalCategory = category || TYPE_TO_CATEGORY[type] || 'System';
   const finalUrl = actionUrl || resolveActionUrl(type, finalRole);
 
   if (recipientId) {

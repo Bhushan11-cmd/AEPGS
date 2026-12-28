@@ -5,7 +5,6 @@ build/
 *.log
 server/uploads/*
 !server/uploads/.gitkeep
-server/backups/*
-!server/backups/.gitkeep
+server/backups/
 .DS_Store
 Thumbs.db

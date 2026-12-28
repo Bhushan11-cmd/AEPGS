@@ -1,10 +1,4 @@
 # Automated Exam Paper Generation System
-## 🌐 Live Demo
-
-**Automated Exam Paper Generation System**
-
-[Click here to visit AEPGS](https://aepgs.vercel.app/login)
-
 
 **BCS (Bachelor of Computer Science) Final-Year Academic Project**
 
@@ -17,8 +11,20 @@ A secure, multi-department, role-based MERN Stack platform where academic depart
 - **Frontend:** React 19, Vite, Tailwind CSS v4, React Router DOM, Axios, Lucide React, React Context API
 - **Backend:** Node.js, Express.js, MongoDB, Mongoose
 - **Authentication & Security:** JWT (`jsonwebtoken`), `bcryptjs`, Role-Based Access Control (`admin`, `department`, `teacher`), `helmet`, `express-rate-limit`, `express-validator`
-- **File Processing & PDF:** `multer`, `exceljs`, `csv-parse`, `mammoth` (DOCX), `pdfkit` (A4 PDFs)
-- **Notifications & Auditing:** SendGrid Mail Send API over HTTPS (`v3/mail/send`), optional local `nodemailer` SMTP dev fallback, in-app `Notification`, `EmailLog`, `AuditLog`
+- **AI & PDF Extraction:** Google Gemini API (`gemini-3.5-flash-lite` primary with failover & exponential backoff), `pdf-parse` (page-by-page extraction with built-in NEP 2.0 structured parser fallback), async background batch processing
+- **File Processing & PDF:** `multer`, `exceljs` (dropdown validations, Instructions & Syllabus Reference sheets), `csv-parse`, `mammoth` (DOCX), `pdfkit` (A4 PDFs)
+- **Notifications & Auditing:** `nodemailer`, in-app `Notification`, `EmailLog`, `AuditLog`
+
+---
+
+## Key Features Added
+
+- **AI Automatic Subject Creation from Syllabus PDF:** Upload multi-page university syllabus PDFs (e.g., NEP 2.0), extract subjects in background page batches (12 pages/batch), detect FY/SY/TY, Semester I–VI, units, topics, credits, marks, and page references; review in a selective table with checkboxes, confidence scores, optional subject codes (or system-generated internal codes), duplicate handling (`Skip` / `Update` / `Review`), and partial draft persistence.
+- **AI-Based Syllabus Weightage & Examination Marks Management:** Dedicated tab inside Syllabus Manager keeping **Syllabus Weightage (%)** and **Examination Marks** strictly separate (no teaching hours), with source badges (`Official PDF` / `AI Recommended` / `Manual`), flexible exam totals, live SVG donut/bar charts, Draft → Approve → Publish workflow, and history tracking.
+- **Direct Syllabus Integration in Question Bank Templates:** Auto-loads subject syllabus on selection, lets Department include the entire syllabus or select specific units/topics, generates styled Excel templates with dropdowns (`Question Type`, `Language`, `Difficulty`, `Bloom Level`, `Marks`, `Unit`, `Topic`), separate `Instructions` and `Syllabus Reference` sheets, version-drift warnings, duplicate/toggle/version history, and unit/topic import validation.
+- **AI Automatic Paper Pattern Detection:** `AI Detect Paper Pattern` button inside the existing Create Paper Pattern modal extracts official examination schemes (e.g., NEP 2.0 SEE `Q1`–`Q4` compulsory/optional rules) strictly from the selected subject's PDF pages into Draft for review.
+- **Weightage-Based Automatic Paper Generation:** Unit-wise and optional topic-wise weightage (`%` or marks, summing to 100%) with pre-generation availability validation (missing question/mark counts), multi-set (Set A/B/C) generation without duplicates, and target-vs-actual Generation Summary.
+- **Safe Bulk & Delete Management:** Multi-select bulk delete for Subjects (protecting subjects linked to questions/patterns/papers) and Teacher Question Bank (protecting approved/other-teacher/in-use questions), plus safe delete/clear options for Syllabus versions and drafts.
 
 ---
 
@@ -33,8 +39,8 @@ flowchart LR
   Controllers --> Parser["Excel / CSV / DOCX Parser"]
   Controllers --> Gen["Paper Generator & Validator"]
   Controllers --> PDF["PDFKit A4 Generator"]
-  Controllers --> Mail["Email Provider (SendGrid HTTPS / Dev SMTP) & Notification Service"]
-  Controllers --> DB[("MongoDB (24 Collections)")]
+  Controllers --> Mail["Nodemailer & Notification Service"]
+  Controllers --> DB[("MongoDB (16+ Collections)")]
   PDF --> Storage["server/uploads/papers/"]
 ```
 
@@ -76,89 +82,70 @@ flowchart TD
 
 ## 4. Entity-Relationship (ER) Overview
 
-- **Admin (`User` role: `admin`)** `1 --- N` **Department** (Provisions, edits, enables/disables, and cascade-deletes departments)
-- **Ternary Relationship (`Assigned_to`)**: **Department** (`1`) `---` **Teacher** (`M`) `---` **Subject** (`N`) via **TeacherSubjectAssignment**
-- **Teacher** `1 --- N` **Question** (`Authors` questions across assigned subjects)
-- **Subject** `1 --- N` **Syllabus** (Versioned Units → Topics → Learning Outcomes, with in-place edit, version comparison, and guarded delete)
-- **Subject** `1 --- N` **PaperPattern** (Sections with Compulsory / Optional / Internal Choice rules & custom question types)
-- **Subject** `1 --- N` **Question** (with `uploadBatchId`, `approvalStatus`, and Jaccard `similarityStatus`)
-- **PaperPattern** `1 --- 3` **PaperSet** (Set A, Set B, Set C non-overlapping `Question` selections via `PaperBatch`)
+- **Department** `1 --- N` **User** (Department Coordinators & Teachers)
+- **Department** `1 --- N` **Subject**
+- **User (Teacher)** `M --- N` **Subject** via **TeacherSubjectAssignment**
+- **Subject** `1 --- N` **Syllabus** (Versioned Units → Topics → Learning Outcomes)
+- **Subject** `1 --- N` **PaperPattern** (Sections, Marks, Difficulty/Unit rules)
+- **Subject** `1 --- N` **Question** (with `uploadBatchId`, `approvalStatus`, `similarityStatus`)
+- **PaperBatch** `1 --- N` **PaperSet** (Set A, Set B, Set C)
 
 ---
 
 ## 5. Installation & Setup
 
 ### Prerequisites
-- Node.js v18+ (verified on v26.13.1)
+- Node.js v18+ (tested on v26.7.0)
 - MongoDB Community Server running on `mongodb://127.0.0.1:27017`
 
 ### 1. Backend Setup
 ```bash
-cd server
+cd Automated-Exam-Paper-Generation/server
 npm install
-# Configure .env from .env.example (MONGO_URI, JWT_SECRET, EMAIL_PROVIDER/SendGrid or optional local SMTP_*)
-npm run seed
+# Configure .env (MONGO_URI, JWT_SECRET, SMTP_* optional, GEMINI_* optional for AI extraction)
+# GEMINI_API_KEY=<your_key>
+# GEMINI_MODEL=gemini-3.5-flash-lite
+# GEMINI_TIMEOUT_MS=120000
+# GEMINI_BATCH_PAGES=12
+node utils/seedAdmin.js
 npm run dev
 ```
 Default seeded Admin credentials (from `.env`):
 - **Email:** `admin@examgen.edu`
 - **Password:** `Admin@123456`
 
-### 2. Demo Environment & Active Login Credentials
-To initialize sample **Computer Science (CS)** and **Information Technology (IT)** departments, teachers, subjects, active 5-unit syllabi, and assignments during development (keeping the question bank empty), run `npm run seed:demo` inside `server/`.
+### 2. Demo Dataset Seeding (Optional)
+To populate the database with the **Computer Science (CS)** demo department, 5 subjects, 4 approved teachers, 1 pending teacher, DBMS syllabus, question-bank template, 39 DBMS questions (initially `Pending`), and the 60-mark DBMS paper pattern:
 
-#### Active Login Credentials
+```bash
+cd Automated-Exam-Paper-Generation/server
+npm run seed:demo
+```
+The script is **idempotent** — running it multiple times will not create duplicate records.
+
+#### Current Fresh Accounts (After Reset)
 
 | Role | Email | Password | Notes |
 |---|---|---|---|
-| **Admin** | `admin@examgen.edu` | `Admin@123456` | System-wide administrator |
+| **Admin** | `admin@examgen.edu` | `Admin@123456` | System-wide admin |
 | **Department (CS)** | `cs.dept@examgen.edu` | `Demo@123456` | Computer Science coordinator |
-| **CS Teacher 1** | `teacher1@examgen.edu` | `Demo@123456` | Assigned: `DBMS`, `Java` |
-| **CS Teacher 3** | `teacher3@examgen.edu` | `Demo@123456` | Assigned: `DBMS`, `Computer Networks` |
-| **CS Pending Teacher** | `pending.teacher@examgen.edu` | `Demo@123456` | Blocked until CS Department approves |
-| **Department (IT)** | `it.dept@examgen.edu` | `Demo@123456` | Information Technology coordinator |
-| **IT Teacher 1** | `it.teacher1@examgen.edu` | `Demo@123456` | Assigned: `Operating Systems`, `Web Technologies` |
-| **IT Teacher 2** | `it.teacher2@examgen.edu` | `Demo@123456` | Assigned: `Operating Systems` |
-| **IT Pending Teacher** | `it.pending@examgen.edu` | `Demo@123456` | Blocked until IT Department approves |
+| **Teacher 1** | `teacher1@examgen.edu` | `Demo@123456` | Prof. Anita Sharma (`CS-FAC-01`) |
+| **Teacher 2** | `teacher2@examgen.edu` | `Demo@123456` | Prof. Rahul Kulkarni (`CS-FAC-02`) |
 
-> **Note:** Legacy CS `teacher2` and `teacher4` logins remain removed and the question bank starts cleared (`0` questions). Teachers can upload `.xlsx`, `.csv`, or `.docx` question banks from **Upload Question Bank** for Department approval before generating Set A/B/C papers.
+*(To load the full sample DBMS dataset instead, run `npm run seed:demo` inside `server/`.)*
 
 ### 3. Frontend Setup
 ```bash
-cd client
+cd Automated-Exam-Paper-Generation/client
 npm install
 npm run dev
 ```
 Open `http://localhost:5173` in your browser.
 
-### 4. Email Delivery & Render Production Configuration
-
-Cloud platforms such as **Render Free** block outbound SMTP ports (`465` / `587`), which causes `Connection timeout` errors with Gmail SMTP. In production, **AEPGS** delivers transactional emails through the **SendGrid Mail Send API (`POST https://api.sendgrid.com/v3/mail/send`) over HTTPS (port 443)**.
-
-#### Required Render Environment Variables
-Configure the following environment variables in your Render Web Service dashboard (keep actual secrets out of Git):
-
-```env
-EMAIL_PROVIDER=sendgrid
-SENDGRID_API_KEY=YOUR_SENDGRID_API_KEY
-EMAIL_FROM=YOUR_VERIFIED_SENDER_ADDRESS
-EMAIL_REPLY_TO=YOUR_REPLY_ADDRESS
-```
-
-- **`EMAIL_FROM`** must be verified inside **SendGrid → Settings → Sender Authentication** (either a verified Single Sender email or an authenticated domain); unverified sender addresses will be rejected by SendGrid with HTTP `400`.
-- **`EMAIL_REPLY_TO`** is optional; when set, replies from recipients are routed to that address.
-- **Optional Local Development SMTP**: For local development without SendGrid, set `EMAIL_PROVIDER=smtp` alongside `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM` in `server/.env`. Production mode (`NODE_ENV=production`) does not fall back to blocked SMTP ports.
-- **Note on Demo Addresses**: Seeded demo accounts use the placeholder `@examgen.edu` domain (`NXDOMAIN`). When testing live delivery (such as **Test Email Config** or targeted announcements), send to a real email inbox to avoid hard bounces. Automated test suites mock email delivery so no real emails are dispatched during testing.
-
-### 5. Run Automated Tests
+### 3. Run End-to-End Automated Tests
 ```bash
-cd server
+cd Automated-Exam-Paper-Generation/server
 npm test
-node tests/testSecurity.js
-node tests/testPatternCRUD.js
-node tests/testSubjectPatterns.js
-node tests/testEmailNotifications.js
-node tests/testSendGridEmail.js
 ```
 
 ---
@@ -167,16 +154,18 @@ node tests/testSendGridEmail.js
 
 | Module | Endpoints |
 |---|---|
-| **Auth** | `POST /api/auth/login`, `POST /api/auth/register-teacher`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` |
-| **Admin** | `GET /api/admin/dashboard`, `GET/POST /api/admin/departments`, `PUT/DELETE /api/admin/departments/:id`, `PATCH /api/admin/departments/:id/toggle-status`, `POST /api/admin/departments/:id/reset-access`, `GET/PUT /api/admin/settings`, `GET /api/admin/audit-logs`, `POST /api/admin/backup`, `POST /api/admin/restore` |
-| **Department** | `GET /api/department/dashboard`, `GET/POST/PUT /api/department/teachers`, `GET /api/department/teacher-approvals`, `PATCH /api/department/teacher-approvals/:id`, `GET/POST /api/department/subjects`, `POST /api/department/assignments`, `DELETE /api/department/assignments/:id`, `GET /api/department/reports` |
-| **Academic** | `GET/POST/PUT/DELETE /api/syllabi`, `POST /api/syllabi/bulk-delete`, `GET/POST /api/templates`, `GET /api/templates/:id/download`, `POST /api/questions/upload-preview`, `POST /api/questions/upload-confirm/:uploadId`, `GET/POST/PUT/DELETE /api/questions`, `POST /api/questions/bulk-delete`, `PATCH /api/questions/:id/review`, `POST /api/questions/bulk-review`, `GET/POST/PUT/DELETE /api/patterns`, `POST /api/papers/generate`, `POST /api/papers/:id/submit`, `PATCH /api/papers/:id/review`, `GET /api/papers/sets/:setId/pdf` |
+| **Auth** | `POST /api/auth/login`, `POST /api/auth/register-teacher`, `GET /api/auth/me`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` |
+| **Admin** | `GET /api/admin/dashboard`, `GET/POST /api/admin/departments`, `PATCH /api/admin/departments/:id/toggle-status`, `POST /api/admin/departments/:id/reset-access`, `GET/PUT /api/admin/settings`, `GET /api/admin/audit-logs` |
+| **Department** | `GET /api/department/dashboard`, `GET/POST /api/department/teachers`, `GET /api/department/teacher-approvals`, `PATCH /api/department/teacher-approvals/:id`, `GET/POST /api/department/subjects`, `PUT/DELETE /api/department/subjects/:id`, `POST /api/department/subjects/bulk-delete`, `POST /api/department/assignments`, `DELETE /api/department/assignments/:id`, `GET /api/department/reports` |
+| **Syllabi & AI Import** | `GET/POST /api/syllabi`, `PUT/DELETE /api/syllabi/:id`, `DELETE /api/syllabi/clear-drafts`, `GET /api/syllabi/compare`, `POST /api/syllabi/ai-import/extract`, `POST /api/syllabi/ai-import/drafts/:id/retry-failed`, `GET/PUT/DELETE /api/syllabi/ai-import/drafts/:id`, `POST /api/syllabi/ai-import/drafts/:id/confirm`, `GET /api/syllabi/distributions`, `GET/PUT /api/syllabi/:id/distribution`, `POST /api/syllabi/:id/distribution/ai-suggest`, `PATCH /api/syllabi/:id/distribution/approve`, `PATCH /api/syllabi/:id/distribution/publish` |
+| **Templates & Questions** | `GET/POST /api/templates`, `PUT /api/templates/:id`, `POST /api/templates/:id/duplicate`, `PATCH /api/templates/:id/toggle-status`, `GET /api/templates/:id/versions`, `GET /api/templates/:id/download`, `POST /api/questions/upload-preview`, `POST /api/questions/upload-confirm/:uploadId`, `GET/POST /api/questions`, `DELETE /api/questions/:id`, `POST /api/questions/bulk-delete`, `PATCH /api/questions/:id/review` |
+| **Patterns & Papers** | `GET/POST /api/patterns`, `POST /api/patterns/ai-detect`, `PATCH /api/patterns/:id/weightage`, `POST /api/papers/preview-availability`, `POST /api/papers/generate`, `POST /api/papers/:id/submit`, `PATCH /api/papers/:id/review`, `GET /api/papers/sets/:setId/pdf` |
 
 ---
 
 ## 7. User Manual (Acceptance Workflow)
 
-1. **Admin** logs in at `/login` (Admin tab) and creates, edits, disables, or deletes Departments along with Department Coordinator credentials.
+1. **Admin** logs in at `/login` (Admin tab) and creates one or more Departments (e.g., Computer Science) along with Department Coordinator credentials.
 2. **Department** logs in, creates **Subjects** (e.g., `CS301 - DBMS`), creates **Syllabus** versions, creates **Question Bank Templates**, and **Approves** or **Creates** individual Teacher accounts.
 3. **Department** assigns multiple subjects to teachers (and multiple teachers to the same subject).
 4. **Teachers** log in individually, download assigned Excel/CSV templates, fill questions, and upload via **Upload Question Bank** (supports `.xlsx`, `.csv`, `.docx`). The system previews invalid rows and flags duplicates/similar questions before importing as `Pending`.
