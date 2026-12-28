@@ -449,6 +449,78 @@ const updateTeacher = asyncHandler(async (req, res) => {
   res.json({ success: true, message: 'Teacher profile updated successfully.', teacher });
 });
 
+const deleteTeacherRecords = async ({ departmentId, teacherIds }) => {
+  const QuestionBankTemplate = require('../models/QuestionBankTemplate');
+  const PaperPatternAssignment = require('../models/PaperPatternAssignment');
+  await Promise.all([
+    TeacherSubjectAssignment.deleteMany({ departmentId, teacherId: { $in: teacherIds } }),
+    TeacherQualification.deleteMany({ departmentId, teacherId: { $in: teacherIds } }),
+    TeacherApproval.deleteMany({ departmentId, teacherId: { $in: teacherIds } }),
+    PaperPatternAssignment.deleteMany({ teacherId: { $in: teacherIds } }),
+    QuestionBankTemplate.updateMany(
+      { departmentId, assignedTeachers: { $in: teacherIds } },
+      { $pull: { assignedTeachers: { $in: teacherIds } } }
+    ),
+  ]);
+  const del = await User.deleteMany({ _id: { $in: teacherIds }, role: 'teacher', departmentId });
+  return del.deletedCount;
+};
+
+const deleteTeacher = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const teacher = await User.findOne({ _id: id, role: 'teacher', departmentId: req.user.departmentId });
+  if (!teacher) throw new AppError('Teacher not found in your department.', 404);
+
+  await deleteTeacherRecords({ departmentId: req.user.departmentId, teacherIds: [teacher._id] });
+
+  await logAudit({
+    user: req.user,
+    action: 'TEACHER_DELETED',
+    recordType: 'User',
+    recordId: teacher._id,
+    details: { name: teacher.name, email: teacher.email, employeeId: teacher.employeeId },
+    req,
+  });
+
+  res.json({ success: true, message: `Teacher "${teacher.name}" deleted permanently.` });
+});
+
+const bulkDeleteTeachers = asyncHandler(async (req, res) => {
+  const { teacherIds } = req.body;
+  if (!Array.isArray(teacherIds) || teacherIds.length === 0) {
+    throw new AppError('Please select at least one teacher to delete.', 400);
+  }
+
+  const teachers = await User.find({
+    _id: { $in: teacherIds },
+    role: 'teacher',
+    departmentId: req.user.departmentId,
+  })
+    .select('_id name email')
+    .lean();
+
+  if (teachers.length === 0) {
+    throw new AppError('No matching teachers found in your department.', 404);
+  }
+
+  const ids = teachers.map((t) => t._id);
+  const deletedCount = await deleteTeacherRecords({ departmentId: req.user.departmentId, teacherIds: ids });
+
+  await logAudit({
+    user: req.user,
+    action: 'TEACHERS_BULK_DELETED',
+    recordType: 'User',
+    details: { deletedCount, emails: teachers.map((t) => t.email) },
+    req,
+  });
+
+  res.json({
+    success: true,
+    deletedCount,
+    message: `Deleted ${deletedCount} teacher account(s) permanently.`,
+  });
+});
+
 const toggleTeacherStatus = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const teacher = await User.findOne({ _id: id, role: 'teacher', departmentId: req.user.departmentId });
@@ -885,6 +957,8 @@ module.exports = {
   getTeacherById,
   createTeacher,
   updateTeacher,
+  deleteTeacher,
+  bulkDeleteTeachers,
   toggleTeacherStatus,
   resetTeacherPassword,
   getTeacherApprovals,

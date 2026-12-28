@@ -92,6 +92,11 @@ export default function TeachersPage() {
   const [viewTeacher, setViewTeacher] = useState(null);
   const [resetTarget, setResetTarget] = useState(null);
   const [newPassword, setNewPassword] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   const [err, setErr] = useState('');
   const [modalErr, setModalErr] = useState('');
@@ -114,6 +119,7 @@ export default function TeachersPage() {
       const [tRes, sRes] = await Promise.all([api.get('/department/teachers'), api.get('/department/subjects')]);
       setTeachers(tRes.data.teachers || []);
       setSubjects((sRes.data.subjects || []).filter((s) => s.status === 'active'));
+      setSelectedIds([]);
     } finally {
       setLoading(false);
     }
@@ -345,6 +351,48 @@ export default function TeachersPage() {
     }));
   };
 
+  const allSelected = teachers.length > 0 && selectedIds.length === teachers.length;
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? [] : teachers.map((t) => t._id));
+  };
+  const toggleSelectOne = (id) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleDeleteTeacher = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setErr('');
+    setMsg('');
+    try {
+      const { data } = await api.delete(`/department/teachers/${deleteTarget._id}`);
+      setMsg(data.message || 'Teacher deleted.');
+      setDeleteTarget(null);
+      load();
+    } catch (error) {
+      setErr(error.response?.data?.message || 'Failed to delete teacher.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleBulkDeleteTeachers = async () => {
+    if (selectedIds.length === 0) return;
+    setBulkDeleting(true);
+    setErr('');
+    setMsg('');
+    try {
+      const { data } = await api.post('/department/teachers/bulk-delete', { teacherIds: selectedIds });
+      setMsg(data.message || 'Selected teachers deleted.');
+      setBulkDeleteOpen(false);
+      load();
+    } catch (error) {
+      setErr(error.response?.data?.message || 'Failed to delete selected teachers.');
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
   if (loading) return <LoadingSpinner />;
 
   return (
@@ -353,13 +401,25 @@ export default function TeachersPage() {
         title="Faculty & Teacher Accounts"
         subtitle="Create individual teacher profiles, manage qualifications, assign or add subjects, and control access"
         actions={
-          <button
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 text-white text-sm font-semibold hover:bg-blue-800"
-          >
-            <Plus className="w-4 h-4" />
-            Create Teacher
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setBulkDeleteOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700"
+              >
+                <Trash2 className="w-4 h-4" />
+                Delete Selected ({selectedIds.length})
+              </button>
+            )}
+            <button
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 text-white text-sm font-semibold hover:bg-blue-800"
+            >
+              <Plus className="w-4 h-4" />
+              Create Teacher
+            </button>
+          </div>
         }
       />
 
@@ -371,6 +431,14 @@ export default function TeachersPage() {
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 text-xs uppercase text-slate-500">
               <tr>
+                <th className="px-4 py-3 w-10">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={toggleSelectAll}
+                    className="rounded border-slate-300"
+                  />
+                </th>
                 <th className="px-5 py-3">Teacher</th>
                 <th className="px-5 py-3">Email & Mobile</th>
                 <th className="px-5 py-3">Qualification</th>
@@ -382,7 +450,15 @@ export default function TeachersPage() {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {teachers.map((t) => (
-                <tr key={t._id} className="hover:bg-slate-50/70">
+                <tr key={t._id} className={`hover:bg-slate-50/70 ${selectedIds.includes(t._id) ? 'bg-rose-50/40' : ''}`}>
+                  <td className="px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(t._id)}
+                      onChange={() => toggleSelectOne(t._id)}
+                      className="rounded border-slate-300"
+                    />
+                  </td>
                   <td className="px-5 py-3">
                     <p className="font-semibold text-slate-900">{t.name}</p>
                     <p className="text-xs text-slate-500">
@@ -446,6 +522,13 @@ export default function TeachersPage() {
                       >
                         <Power className="w-3.5 h-3.5" />
                         {t.accountStatus === 'active' ? 'Deactivate' : 'Activate'}
+                      </button>
+                      <button
+                        onClick={() => setDeleteTarget(t)}
+                        title="Delete Teacher"
+                        className="p-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </td>
@@ -1137,6 +1220,60 @@ export default function TeachersPage() {
             <button type="submit" className="px-4 py-2 rounded-lg bg-blue-900 text-white text-sm font-semibold">Reset</button>
           </div>
         </form>
+      </Modal>
+
+      <Modal open={!!deleteTarget} onClose={() => !deleting && setDeleteTarget(null)} title="Delete Teacher Account">
+        <div className="space-y-4 text-sm">
+          <p className="text-slate-700">
+            Are you sure you want to permanently delete <strong>{deleteTarget?.name}</strong> ({deleteTarget?.email})?
+            Their subject assignments, pattern assignments, and qualifications will also be removed.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => setDeleteTarget(null)}
+              className="px-4 py-2 rounded-lg border border-slate-300 text-sm disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={handleDeleteTeacher}
+              className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-50"
+            >
+              {deleting ? 'Deleting...' : 'Delete Teacher'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={bulkDeleteOpen} onClose={() => !bulkDeleting && setBulkDeleteOpen(false)} title="Delete Selected Teachers">
+        <div className="space-y-4 text-sm">
+          <p className="text-slate-700">
+            Are you sure you want to permanently delete <strong>{selectedIds.length}</strong> selected teacher account(s)?
+            This cannot be undone.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={bulkDeleting}
+              onClick={() => setBulkDeleteOpen(false)}
+              className="px-4 py-2 rounded-lg border border-slate-300 text-sm disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={bulkDeleting}
+              onClick={handleBulkDeleteTeachers}
+              className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-50"
+            >
+              {bulkDeleting ? 'Deleting...' : `Delete ${selectedIds.length} Teacher(s)`}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

@@ -505,11 +505,64 @@ const deleteTemplate = asyncHandler(async (req, res) => {
   });
 });
 
+const bulkDeleteTemplates = asyncHandler(async (req, res) => {
+  const { templateIds } = req.body;
+  if (!Array.isArray(templateIds) || templateIds.length === 0) {
+    throw new AppError('Please select at least one template to delete.', 400);
+  }
+
+  const validIds = templateIds.filter((id) => mongoose.Types.ObjectId.isValid(id));
+  if (validIds.length === 0) {
+    throw new AppError('No valid template IDs provided.', 400);
+  }
+
+  const templates = await QuestionBankTemplate.find({
+    _id: { $in: validIds },
+    departmentId: req.user.departmentId,
+  });
+
+  if (templates.length === 0) {
+    throw new AppError('No matching templates found.', 404);
+  }
+
+  for (const template of templates) {
+    if (template.filePath) {
+      try {
+        if (fs.existsSync(template.filePath)) fs.unlinkSync(template.filePath);
+      } catch {
+        // Ignore missing/locked local file cleanup errors
+      }
+    }
+  }
+
+  const ids = templates.map((t) => t._id);
+  await QuestionBankUpload.updateMany({ templateId: { $in: ids } }, { $set: { templateId: null } });
+  const result = await QuestionBankTemplate.deleteMany({
+    _id: { $in: ids },
+    departmentId: req.user.departmentId,
+  });
+
+  await logAudit({
+    user: req.user,
+    action: 'TEMPLATES_BULK_DELETED',
+    recordType: 'QuestionBankTemplate',
+    details: { deletedCount: result.deletedCount, names: templates.map((t) => t.name) },
+    req,
+  });
+
+  res.json({
+    success: true,
+    deletedCount: result.deletedCount,
+    message: `Deleted ${result.deletedCount} template(s) successfully.`,
+  });
+});
+
 module.exports = {
   getTemplates,
   createTemplate,
   updateTemplate,
   deleteTemplate,
+  bulkDeleteTemplates,
   assignTemplate,
   downloadTemplate,
   duplicateTemplate,

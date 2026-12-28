@@ -883,6 +883,58 @@ const deletePattern = asyncHandler(async (req, res) => {
   res.json({ success: true, archived: false, message: 'Paper pattern deleted permanently.' });
 });
 
+const bulkDeletePatterns = asyncHandler(async (req, res) => {
+  const { patternIds } = req.body;
+  if (!Array.isArray(patternIds) || patternIds.length === 0) {
+    throw new AppError('Please select at least one paper pattern to delete.', 400);
+  }
+
+  const patterns = await PaperPattern.find({
+    _id: { $in: patternIds },
+    departmentId: req.user.departmentId,
+  });
+
+  if (patterns.length === 0) {
+    throw new AppError('No matching paper patterns found.', 404);
+  }
+
+  let deletedCount = 0;
+  let archivedCount = 0;
+
+  for (const pattern of patterns) {
+    const usedCount = await PaperBatch.countDocuments({ patternId: pattern._id });
+    if (usedCount > 0) {
+      pattern.status = 'archived';
+      pattern.isActive = false;
+      await pattern.save();
+      archivedCount += 1;
+    } else {
+      await PaperPattern.deleteOne({ _id: pattern._id });
+      await PaperPatternAssignment.deleteMany({ patternId: pattern._id });
+      deletedCount += 1;
+    }
+  }
+
+  await logAudit({
+    user: req.user,
+    action: 'PATTERNS_BULK_DELETED',
+    recordType: 'PaperPattern',
+    details: { deletedCount, archivedCount },
+    req,
+  });
+
+  const parts = [];
+  if (deletedCount > 0) parts.push(`Deleted ${deletedCount} pattern(s) permanently.`);
+  if (archivedCount > 0) parts.push(`Archived ${archivedCount} pattern(s) referenced by generated papers.`);
+
+  res.json({
+    success: true,
+    deletedCount,
+    archivedCount,
+    message: parts.join(' '),
+  });
+});
+
 module.exports = {
   getPatterns,
   getMyAssignedPatterns,
@@ -898,4 +950,5 @@ module.exports = {
   approvePattern,
   archivePattern,
   deletePattern,
+  bulkDeletePatterns,
 };

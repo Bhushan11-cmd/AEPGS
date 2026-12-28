@@ -36,12 +36,14 @@ router.put('/syllabi/:id', authorize('department'), uploadSyllabusDoc.single('do
 router.patch('/syllabi/:id/publish', authorize('department'), syllabusCtrl.publishSyllabus);
 router.patch('/syllabi/:id/archive', authorize('department'), syllabusCtrl.archiveSyllabus);
 router.delete('/syllabi/clear-drafts', authorize('department', 'admin'), syllabusCtrl.clearDraftSyllabi);
+router.post('/syllabi/bulk-delete', authorize('department', 'admin'), syllabusCtrl.bulkDeleteSyllabi);
 router.delete('/syllabi/:id', authorize('department', 'admin'), syllabusCtrl.deleteSyllabus);
 
 // Question Bank Templates
 router.get('/templates', authorize('department', 'teacher'), templateCtrl.getTemplates);
 router.post('/templates', authorize('department'), uploadTemplateFile.single('file'), verifyUploadedFile, templateCtrl.createTemplate);
 router.put('/templates/:id', authorize('department'), templateCtrl.updateTemplate);
+router.post('/templates/bulk-delete', authorize('department'), templateCtrl.bulkDeleteTemplates);
 router.delete('/templates/:id', authorize('department'), templateCtrl.deleteTemplate);
 router.post('/templates/:id/duplicate', authorize('department'), templateCtrl.duplicateTemplate);
 router.patch('/templates/:id/toggle-status', authorize('department'), templateCtrl.toggleTemplateStatus);
@@ -90,6 +92,7 @@ router.patch('/patterns/:id/publish', authorize('department'), patternCtrl.publi
 router.patch('/patterns/:id/toggle-active', authorize('department'), patternCtrl.togglePatternActive);
 router.patch('/patterns/:id/approve', authorize('department'), patternCtrl.approvePattern);
 router.patch('/patterns/:id/archive', authorize('department'), patternCtrl.archivePattern);
+router.post('/patterns/bulk-delete', authorize('department'), patternCtrl.bulkDeletePatterns);
 router.delete('/patterns/:id', authorize('department'), patternCtrl.deletePattern);
 
 // Paper Generation, Preview, Approval & PDF

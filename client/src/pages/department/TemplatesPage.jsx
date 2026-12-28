@@ -92,6 +92,9 @@ export default function TemplatesPage() {
   const [selectedTeachers, setSelectedTeachers] = useState([]);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -423,11 +426,38 @@ export default function TemplatesPage() {
       const { data } = await api.delete(`/templates/${deleteTarget._id}`);
       setMsg(data.message || 'Question bank template deleted.');
       setDeleteTarget(null);
+      setSelectedIds([]);
       load();
     } catch (error) {
       setErr(error.response?.data?.message || 'Failed to delete template.');
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const allSelected = templates.length > 0 && selectedIds.length === templates.length;
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? [] : templates.map((t) => t._id));
+  };
+  const toggleSelectOne = (id) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleBulkDeleteTemplates = async () => {
+    if (selectedIds.length === 0) return;
+    setErr('');
+    setMsg('');
+    setBulkDeleting(true);
+    try {
+      const { data } = await api.post('/templates/bulk-delete', { templateIds: selectedIds });
+      setMsg(data.message || 'Selected templates deleted.');
+      setBulkDeleteOpen(false);
+      setSelectedIds([]);
+      load();
+    } catch (error) {
+      setErr(error.response?.data?.message || 'Failed to delete selected templates.');
+    } finally {
+      setBulkDeleting(false);
     }
   };
 
@@ -447,23 +477,58 @@ export default function TemplatesPage() {
         title="Question Bank Templates"
         subtitle="Create, configure, preview, duplicate, and distribute standardized Excel/CSV templates connected to Subject & Syllabus Management"
         actions={
-          <button
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 text-white text-sm font-semibold hover:bg-blue-800"
-          >
-            <Plus className="w-4 h-4" /> Create Template
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setBulkDeleteOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700"
+              >
+                <Trash2 className="w-4 h-4" /> Delete Selected ({selectedIds.length})
+              </button>
+            )}
+            <button
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 text-white text-sm font-semibold hover:bg-blue-800"
+            >
+              <Plus className="w-4 h-4" /> Create Template
+            </button>
+          </div>
         }
       />
 
       <AlertBanner type="error" message={err} onClose={() => setErr('')} />
       <AlertBanner type="success" message={msg} onClose={() => setMsg('')} />
 
+      {templates.length > 0 && (
+        <div className="flex items-center justify-between mb-3 px-1">
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={allSelected}
+              onChange={toggleSelectAll}
+              className="rounded border-slate-300"
+            />
+            Select All ({templates.length})
+          </label>
+          {selectedIds.length > 0 && (
+            <span className="text-xs font-semibold text-rose-700">{selectedIds.length} selected</span>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         {templates.map((t) => (
-          <div key={t._id} className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+          <div key={t._id} className={`bg-white rounded-xl border p-5 shadow-xs ${selectedIds.includes(t._id) ? 'border-rose-300 bg-rose-50/20' : 'border-slate-200'}`}>
             <div className="flex items-start justify-between mb-2">
-              <div>
+              <div className="flex items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  checked={selectedIds.includes(t._id)}
+                  onChange={() => toggleSelectOne(t._id)}
+                  className="mt-1 rounded border-slate-300"
+                />
+                <div>
                 <h3 className="font-bold text-slate-900">{t.name}</h3>
                 <p className="text-xs text-slate-500">
                   v{t.version} •{' '}
@@ -483,6 +548,7 @@ export default function TemplatesPage() {
                     Newer syllabus v{t.latestSyllabusVersion} available (pinned: v{t.syllabusConfig?.syllabusVersion})
                   </p>
                 )}
+                </div>
               </div>
               <StatusBadge status={t.status} />
             </div>
@@ -1092,6 +1158,36 @@ export default function TemplatesPage() {
               className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-50"
             >
               {deleting ? 'Deleting...' : 'Delete Template'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={bulkDeleteOpen}
+        onClose={() => !bulkDeleting && setBulkDeleteOpen(false)}
+        title="Delete Selected Templates"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-slate-700">
+            Are you sure you want to permanently delete <strong>{selectedIds.length}</strong> selected template(s)?
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={bulkDeleting}
+              onClick={() => setBulkDeleteOpen(false)}
+              className="px-4 py-2 rounded-lg border border-slate-300 text-sm disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={bulkDeleting}
+              onClick={handleBulkDeleteTemplates}
+              className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-50"
+            >
+              {bulkDeleting ? 'Deleting...' : `Delete ${selectedIds.length} Template(s)`}
             </button>
           </div>
         </div>

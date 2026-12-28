@@ -76,6 +76,9 @@ export default function PatternsPage() {
 
   const [viewPattern, setViewPattern] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [versionsModal, setVersionsModal] = useState(null);
   const [versionsList, setVersionsList] = useState([]);
   const [weightageModal, setWeightageModal] = useState(null);
@@ -477,10 +480,37 @@ export default function PatternsPage() {
       const { data } = await api.delete(`/patterns/${deleteTarget._id}`);
       setMsg(data.message);
       setDeleteTarget(null);
+      setSelectedIds([]);
       load();
     } catch (error) {
       setErr(error.response?.data?.message || 'Delete failed.');
       setDeleteTarget(null);
+    }
+  };
+
+  const allSelected = patterns.length > 0 && selectedIds.length === patterns.length;
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? [] : patterns.map((p) => p._id));
+  };
+  const toggleSelectOne = (id) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleBulkDeletePatterns = async () => {
+    if (selectedIds.length === 0) return;
+    setErr('');
+    setMsg('');
+    setBulkDeleting(true);
+    try {
+      const { data } = await api.post('/patterns/bulk-delete', { patternIds: selectedIds });
+      setMsg(data.message || 'Selected patterns deleted.');
+      setBulkDeleteOpen(false);
+      setSelectedIds([]);
+      load();
+    } catch (error) {
+      setErr(error.response?.data?.message || 'Failed to delete selected patterns.');
+    } finally {
+      setBulkDeleting(false);
     }
   };
 
@@ -508,12 +538,23 @@ export default function PatternsPage() {
         title="Examination Paper Patterns"
         subtitle="Configure, edit, duplicate, and manage question structures, optional choices, and marks distribution"
         actions={
-          <button
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 text-white text-sm font-semibold hover:bg-blue-800"
-          >
-            <Plus className="w-4 h-4" /> Create Pattern
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setBulkDeleteOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700"
+              >
+                <Trash2 className="w-4 h-4" /> Delete Selected ({selectedIds.length})
+              </button>
+            )}
+            <button
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-900 text-white text-sm font-semibold hover:bg-blue-800"
+            >
+              <Plus className="w-4 h-4" /> Create Pattern
+            </button>
+          </div>
         }
       />
 
@@ -526,6 +567,14 @@ export default function PatternsPage() {
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
               <tr>
+                <th className="px-3 py-3 w-10">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={toggleSelectAll}
+                    className="rounded border-slate-300"
+                  />
+                </th>
                 <th className="px-4 py-3">Pattern Name</th>
                 <th className="px-4 py-3">Subject</th>
                 <th className="px-4 py-3">Syllabus</th>
@@ -540,7 +589,15 @@ export default function PatternsPage() {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {patterns.map((p) => (
-                <tr key={p._id} className="hover:bg-slate-50/70">
+                <tr key={p._id} className={`hover:bg-slate-50/70 ${selectedIds.includes(p._id) ? 'bg-rose-50/40' : ''}`}>
+                  <td className="px-3 py-3">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(p._id)}
+                      onChange={() => toggleSelectOne(p._id)}
+                      className="rounded border-slate-300"
+                    />
+                  </td>
                   <td className="px-4 py-3 font-semibold text-slate-900">
                     {p.name}
                     {p.weightageConfig?.enabled && (
@@ -1177,6 +1234,33 @@ export default function PatternsPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal open={bulkDeleteOpen} onClose={() => !bulkDeleting && setBulkDeleteOpen(false)} title="Delete Selected Paper Patterns">
+        <div className="space-y-4 text-sm">
+          <p className="text-slate-700">
+            Are you sure you want to delete <strong>{selectedIds.length}</strong> selected paper pattern(s)?
+            Patterns used in generated papers will be safely archived instead of permanently deleted.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={bulkDeleting}
+              onClick={() => setBulkDeleteOpen(false)}
+              className="px-4 py-2 rounded-lg border border-slate-300 text-sm disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={bulkDeleting}
+              onClick={handleBulkDeletePatterns}
+              className="px-4 py-2 rounded-lg bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 disabled:opacity-50"
+            >
+              {bulkDeleting ? 'Deleting...' : `Delete ${selectedIds.length} Pattern(s)`}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

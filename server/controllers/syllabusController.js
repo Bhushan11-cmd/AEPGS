@@ -498,6 +498,56 @@ const clearDraftSyllabi = asyncHandler(async (req, res) => {
   });
 });
 
+const bulkDeleteSyllabi = asyncHandler(async (req, res) => {
+  const { syllabusIds } = req.body;
+  if (!Array.isArray(syllabusIds) || syllabusIds.length === 0) {
+    throw new AppError('Please select at least one syllabus to delete.', 400);
+  }
+
+  const PaperBatch = require('../models/PaperBatch');
+  const PaperPattern = require('../models/PaperPattern');
+
+  const filter = { _id: { $in: syllabusIds } };
+  if (req.user.role !== 'admin') filter.departmentId = req.user.departmentId;
+
+  const syllabi = await Syllabus.find(filter).select('_id version title').lean();
+  if (syllabi.length === 0) {
+    throw new AppError('No matching syllabi found.', 404);
+  }
+
+  const ids = syllabi.map((s) => s._id);
+  const [usedInPapers, usedInPatterns] = await Promise.all([
+    PaperBatch.distinct('syllabusId', { syllabusId: { $in: ids } }),
+    PaperPattern.distinct('syllabusId', { syllabusId: { $in: ids } }),
+  ]);
+  const protectedIds = new Set([...usedInPapers, ...usedInPatterns].map(String));
+  const deletableIds = ids.filter((id) => !protectedIds.has(String(id)));
+  const skippedCount = ids.length - deletableIds.length;
+
+  let deletedCount = 0;
+  if (deletableIds.length > 0) {
+    const result = await Syllabus.deleteMany({ _id: { $in: deletableIds } });
+    deletedCount = result.deletedCount;
+    await logAudit({
+      user: req.user,
+      action: 'SYLLABI_BULK_DELETED',
+      recordType: 'Syllabus',
+      details: { deletedCount, skippedCount },
+      req,
+    });
+  }
+
+  res.json({
+    success: true,
+    deletedCount,
+    skippedCount,
+    message:
+      skippedCount > 0
+        ? `Deleted ${deletedCount} syllabus record(s). ${skippedCount} skipped because they are referenced by patterns or generated papers.`
+        : `Deleted ${deletedCount} syllabus record(s).`,
+  });
+});
+
 module.exports = {
   getSyllabi,
   createSyllabus,
@@ -505,6 +555,7 @@ module.exports = {
   publishSyllabus,
   archiveSyllabus,
   deleteSyllabus,
+  bulkDeleteSyllabi,
   clearDraftSyllabi,
   compareSyllabi,
 };

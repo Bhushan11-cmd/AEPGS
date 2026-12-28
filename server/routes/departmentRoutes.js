@@ -13,6 +13,8 @@ router.get('/teachers', deptCtrl.getTeachers);
 router.get('/teachers/:id', deptCtrl.getTeacherById);
 router.post('/teachers', deptCtrl.createTeacher);
 router.put('/teachers/:id', deptCtrl.updateTeacher);
+router.post('/teachers/bulk-delete', deptCtrl.bulkDeleteTeachers);
+router.delete('/teachers/:id', deptCtrl.deleteTeacher);
 router.patch('/teachers/:id/toggle-status', deptCtrl.toggleTeacherStatus);
 router.post('/teachers/:id/reset-password', deptCtrl.resetTeacherPassword);
 
