@@ -1,3 +1,5 @@
+const { getFrontendUrl, buildFrontendUrl } = require('../utils/frontendUrl');
+
 const escapeHtml = (str = '') =>
   String(str)
     .replace(/&/g, '&amp;')
@@ -7,8 +9,8 @@ const escapeHtml = (str = '') =>
     .replace(/'/g, '&#39;');
 
 const renderBaseLayout = ({ title, recipientName = 'User', bodyHtml, ctaLabel, ctaUrl }) => {
-  const clientBase = process.env.APP_BASE_URL || process.env.CLIENT_URL || 'http://localhost:5173';
-  const safeUrl = ctaUrl ? (ctaUrl.startsWith('http') ? ctaUrl : `${clientBase}${ctaUrl}`) : clientBase;
+  const clientBase = getFrontendUrl();
+  const safeUrl = ctaUrl ? buildFrontendUrl(ctaUrl) : clientBase;
 
   return `<!DOCTYPE html>
 <html lang="en">

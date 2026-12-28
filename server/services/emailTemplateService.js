@@ -1,4 +1,5 @@
 const EmailTemplate = require('../models/EmailTemplate');
+const { buildFrontendUrl } = require('../utils/frontendUrl');
 const { escapeHtml } = require('../templates/baseLayout');
 const welcomeEmail = require('../templates/welcomeEmail');
 const teacherApprovalEmail = require('../templates/teacherApprovalEmail');
@@ -157,8 +158,6 @@ const DEFAULT_TEMPLATE_DEFINITIONS = {
 };
 
 const renderEmailTemplate = async (templateName = 'welcomeEmail', data = {}) => {
-  const rawBaseUrl = process.env.APP_BASE_URL || process.env.CLIENT_URL || 'http://localhost:5173';
-  const baseUrl = rawBaseUrl.split(',')[0].trim().replace(/\/+$/, '');
   const todayStr = new Date().toLocaleDateString('en-IN');
   const vars = {
     publishedDate: todayStr,
@@ -179,7 +178,7 @@ const renderEmailTemplate = async (templateName = 'welcomeEmail', data = {}) => 
     subjectName: data.subjectName || 'Assigned Subject',
     patternName: data.patternName || 'Examination Pattern',
     totalMarks: data.totalMarks || '',
-    dashboardUrl: `${baseUrl}${data.ctaUrl || '/login'}`,
+    dashboardUrl: buildFrontendUrl(data.ctaUrl || '/login'),
     description: data.message || '',
     ...data,
   };
