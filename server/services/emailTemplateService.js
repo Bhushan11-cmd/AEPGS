@@ -157,7 +157,8 @@ const DEFAULT_TEMPLATE_DEFINITIONS = {
 };
 
 const renderEmailTemplate = async (templateName = 'welcomeEmail', data = {}) => {
-  const baseUrl = process.env.APP_BASE_URL || process.env.CLIENT_URL || 'http://localhost:5173';
+  const rawBaseUrl = process.env.APP_BASE_URL || process.env.CLIENT_URL || 'http://localhost:5173';
+  const baseUrl = rawBaseUrl.split(',')[0].trim().replace(/\/+$/, '');
   const todayStr = new Date().toLocaleDateString('en-IN');
   const vars = {
     publishedDate: todayStr,
