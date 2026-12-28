@@ -1,6 +1,6 @@
 const nodemailer = require('nodemailer');
 const { EMAIL_REGEX } = require('../utils/validators');
-const { parseEmailAddress, sanitizeSecrets } = require('../services/sendgridProvider');
+const { parseEmailAddress, sanitizeSecrets } = require('../services/brevoProvider');
 
 let cachedTransporter = null;
 let overrideTransporter = null;
@@ -160,8 +160,8 @@ const getEmailMode = () => {
 
 const getFromAddress = () => {
   if (process.env.EMAIL_FROM && process.env.EMAIL_FROM.trim()) {
-    const sg = getSendGridConfig();
-    return sg.fromName && sg.rawFrom.includes('<') ? sg.rawFrom : sg.fromName ? `${sg.fromName} <${sg.fromEmail}>` : sg.fromEmail;
+    const br = getBrevoConfig();
+    return br.fromName && br.rawFrom.includes('<') ? br.rawFrom : br.fromName ? `${br.fromName} <${br.fromEmail}>` : br.fromEmail;
   }
   if (process.env.SMTP_FROM && process.env.SMTP_FROM.trim()) {
     return process.env.SMTP_FROM.trim();
@@ -171,8 +171,8 @@ const getFromAddress = () => {
 };
 
 const getReplyToAddress = () => {
-  const sg = getSendGridConfig();
-  return sg.replyTo && EMAIL_REGEX.test(sg.replyTo) ? sg.rawReplyTo : '';
+  const br = getBrevoConfig();
+  return br.replyTo && EMAIL_REGEX.test(br.replyTo) ? br.rawReplyTo : '';
 };
 
 const getTransporter = () => {
@@ -333,7 +333,7 @@ const verifyEmailConfiguration = async () => {
       mode,
       errorCode: 'EMAIL_NOT_CONFIGURED',
       message:
-        'Email provider is not configured. Set EMAIL_PROVIDER=sendgrid, SENDGRID_API_KEY, and EMAIL_FROM (recommended), or configure SMTP_* for local development.',
+        'Email provider is not configured. Set EMAIL_PROVIDER=brevo, BREVO_API_KEY, and EMAIL_FROM (recommended), or configure SMTP_* for local development.',
     };
   }
 

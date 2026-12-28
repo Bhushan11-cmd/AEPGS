@@ -11,7 +11,7 @@ const questionImportErrorSchema = new mongoose.Schema(
     warnings: { type: [String], default: [] },
     resolved: { type: Boolean, default: false },
   },
-  { timestamps: true }
+  { timestamps: true, suppressReservedKeysWarning: true }
 );
 
 questionImportErrorSchema.index({ uploadId: 1 });
