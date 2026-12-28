@@ -103,6 +103,8 @@ flowchart TD
 cd Automated-Exam-Paper-Generation/server
 npm install
 # Configure .env (MONGO_URI, JWT_SECRET, EMAIL_PROVIDER=brevo for Render Free, GEMINI_* optional for AI extraction)
+# Production frontend URL for all email links (login, reset, activation, notifications):
+# FRONTEND_URL=https://aepgs.vercel.app
 # Free HTTPS Email API (Brevo - 300 emails/day free forever, port 443):
 # EMAIL_PROVIDER=brevo
 # BREVO_API_KEY=xkeysib-<your_brevo_v3_key>
